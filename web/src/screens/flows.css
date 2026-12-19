@@ -1,0 +1,152 @@
+/* The parts the flows share: steps, forms, failed actions and the live cap value. */
+
+/* A form screen keeps a readable measure. */
+.narrow {
+  max-width: 40rem;
+}
+
+/* Two columns from a laptop up, one under the other on a phone: a step and what it is about. */
+.duo {
+  display: grid;
+  align-items: start;
+  gap: var(--space-5);
+}
+
+.duo > * {
+  min-width: 0;
+}
+
+@media (min-width: 60rem) {
+  .duo {
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  }
+}
+
+/* A step of a flow: a card with an icon, a title that takes focus, text, and its actions. */
+.step {
+  display: grid;
+  justify-items: start;
+  align-content: start;
+  gap: var(--space-4);
+}
+
+.step > * {
+  max-width: 100%;
+}
+
+.step > .trace {
+  width: 100%;
+}
+
+.step__icon {
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--raised);
+  color: var(--accent-hi);
+}
+
+.step--alert {
+  border-color: rgb(255 107 26 / 0.45);
+  background:
+    radial-gradient(28rem 12rem at 0% 0%, rgb(255 107 26 / 0.1), transparent 70%),
+    var(--surface);
+}
+
+.step--alert .step__icon {
+  border-color: transparent;
+  background: var(--accent-soft);
+}
+
+.step__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+}
+
+.signed-in {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+/* A form inside a step: fields one under the other. */
+.form {
+  display: grid;
+  gap: var(--space-4);
+  width: 100%;
+}
+
+.form__row {
+  display: grid;
+  align-items: start;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: var(--space-4);
+}
+
+@media (min-width: 48rem) {
+  :root {
+    --top-height: 3.75rem;
+  }
+
+  .top {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+  }
+
+  .top__inner {
+    flex-wrap: nowrap;
+    min-height: var(--top-height);
+    padding-block: 0;
+  }
+
+  .nav {
+    order: 0;
+    width: auto;
+    margin-right: auto;
+    margin-left: var(--space-3);
+  }
+
+  .nav a[aria-current="page"] {
+    border-radius: var(--radius-md);
+    background: var(--raised);
+    box-shadow: none;
+  }
+}
+
+/* A failed action, in a line, where the action was. */
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--warn-soft);
+  color: var(--text);
+  font-size: var(--text-sm);
+}
+
+.notice svg {
+  margin-top: 0.1875rem;
+  color: var(--warn);
+}
+
+/* The live value of a cap as it is typed. */
+.cap-preview {
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+}
+
+.cap-preview__figure {
+  color: var(--accent-hi);
+  font-size: var(--text-xl);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}

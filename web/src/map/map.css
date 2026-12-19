@@ -1,0 +1,157 @@
+/* The map frame, the status marks and MapLibre's own controls restyled for the dark theme. */
+.map {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.map__frame {
+  position: relative;
+  height: clamp(18rem, 52vh, 34rem);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  /* The canvas is square; the frame's corners are not. */
+  overflow: hidden;
+}
+
+/* MapLibre sets `position: relative` on its container, so the size comes from the frame's height. */
+.map__canvas {
+  width: 100%;
+  height: 100%;
+}
+
+.map__note {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: var(--space-5);
+  color: var(--muted);
+  text-align: center;
+}
+
+.map__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.map__legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* One language for the map and the list: solid accent, solid light, hollow. */
+.mark {
+  width: 0.75rem;
+  height: 0.75rem;
+  border: 1.5px solid var(--bg);
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.mark--confirmed {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px rgb(255 107 26 / 0.22);
+}
+
+.mark--both {
+  background: var(--text);
+}
+
+.mark--usgs {
+  border-color: var(--muted);
+  background: transparent;
+}
+
+.mark--zone {
+  border: 1.5px dashed var(--accent-hi);
+  background: rgb(255 107 26 / 0.12);
+}
+
+/* Mom's home on her own map. */
+.map__home {
+  width: 1rem;
+  height: 1rem;
+  border: 3px solid var(--bg);
+  border-radius: 50%;
+  background: var(--accent-hi);
+  box-shadow: 0 0 0 2px var(--accent-hi);
+}
+
+@keyframes ring-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgb(244 239 233 / 0.5);
+  }
+  100% {
+    box-shadow: 0 0 0 0.875rem rgb(244 239 233 / 0);
+  }
+}
+
+.map__selected {
+  width: 2.5rem;
+  height: 2.5rem;
+  border: 2px solid var(--text);
+  border-radius: 50%;
+  pointer-events: none;
+  animation: ring-pulse 1.8s var(--ease) infinite;
+}
+
+.map .maplibregl-map {
+  font-family: var(--font-sans);
+}
+
+.map .maplibregl-canvas:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--accent-hi);
+}
+
+.map .maplibregl-ctrl-group {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--raised);
+  box-shadow: none;
+  overflow: hidden;
+}
+
+.map .maplibregl-ctrl-group button {
+  width: 2.25rem;
+  height: 2.25rem;
+}
+
+.map .maplibregl-ctrl-group button + button {
+  border-top-color: var(--line);
+}
+
+.map .maplibregl-ctrl-group button:hover {
+  background: var(--hover);
+}
+
+.map .maplibregl-ctrl-icon {
+  filter: invert(1) brightness(0.9);
+}
+
+/* The attribution pill, dark. MapLibre's own rules name two classes, so these name three. */
+.map .maplibregl-ctrl-attrib.maplibregl-compact,
+.map .maplibregl-ctrl-attrib.maplibregl-compact-show {
+  background-color: var(--raised);
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.map .maplibregl-ctrl-attrib a {
+  color: var(--text);
+}
+
+.map .maplibregl-ctrl-attrib-button {
+  background-color: transparent;
+  filter: invert(1);
+}
+
+.map .maplibregl-cooperative-gesture-screen {
+  background: rgb(14 12 10 / 0.72);
+  font-size: var(--text-md);
+}

@@ -1,0 +1,46 @@
+/* The QR input: a camera view when there is one, and the text box. */
+.scan {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-3);
+}
+
+.scan > .field {
+  width: 100%;
+}
+
+.scan__camera {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+  width: 100%;
+}
+
+.scan__camera video {
+  width: 100%;
+  max-height: 18rem;
+  border-radius: var(--radius-md);
+  background: var(--raised);
+  object-fit: cover;
+}
+
+.scan__text {
+  width: 100%;
+  min-height: 4.5rem;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  color: var(--text);
+  font-size: var(--text-sm);
+  resize: vertical;
+  word-break: break-all;
+}
+
+.scan__text:hover {
+  border-color: var(--muted);
+}
+
+.scan__text:focus-visible {
+  border-color: var(--accent-hi);
+}

@@ -1,0 +1,16 @@
+/* The strip that says this is the fixture preview, so nobody takes its numbers for live ones. */
+.preview-note {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.375rem 1rem;
+  background: #262013;
+  color: #f0c44c;
+  font: 500 0.75rem / 1.4 ui-monospace, "SFMono-Regular", Menlo, monospace;
+  text-align: center;
+}
+
+.preview-note code {
+  color: #f4efe9;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
