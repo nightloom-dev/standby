@@ -33,7 +33,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from lhlib import (ROOT, bd_env, bd_json, bd_run, ci_state, common_dir, diff_lines, find_branch, git,  # noqa: E402
+from lhlib import (ROOT, bd_env, bd_json, bd_run, ci_state, common_dir, diff_lines, dispatcher_running,  # noqa: E402
+                   find_branch, git,
                    load_profile, meta_of, not_started, owners, project_conf, review_model, run, verify_mode)
 
 BUDGET = 9500  # chars; Claude Code caps SessionStart context at 10k
@@ -172,9 +173,14 @@ def status_lines(p, heartbeat=True, seed=True):
     busy = [i for i in active if i.get("status") in ("in_progress", "review")]
     slots = int(p.get("max_workers") or 1)
     line = f"**Слоты: занято {len(busy)} из {slots}, ready {len(ready)}**"
-    if len(busy) < slots and ready:
-        line += " — сначала заполни свободные слоты (take-task), потом остальное"
-    out.append(line)
+    out.append(line + (" — задачи ведёт диспетчер (`scripts/dispatch status`)" if dispatcher_running() else
+                       "\n⚠ **диспетчер не запущен** — запусти `scripts/dispatch` фоном (Bash `run_in_background`) или "
+                       "попроси человека в терминале; своих worker/reviewer на задачи не запускай"))
+    held = [i for i in mine if i.get("status") in ACTIVE + ("open",) and str((i.get("metadata") or {}).get("dispatch")) == "0"]
+    if held:  # the dispatcher tells about a hand-off once; here the lead sees what it holds every time
+        out.append(f"**У лида (`dispatch=0`, диспетчер не ведёт) {len(held)}:** "
+                   + ", ".join(f"{i['id']} {i['status']}" for i in held[:12])
+                   + " — реши или верни: `scripts/bd update <id> --set-metadata dispatch=1`")
     if heartbeat:
         wts = git("worktree", "list", "--porcelain")
         for i in active:
@@ -673,6 +679,7 @@ def review(task_id):
 
 
 TAIL = re.compile(r"^\s*[-*]\s*хвост[^:]*:\s*(.+)$", re.I | re.M)
+TAIL_DONE = re.compile(r"уже\s+(завед|есть|создан)|не\s+завожу|дубль", re.I)  # a line about an existing tail
 
 
 def verdict(task_id, kind, sha, notes):
@@ -703,7 +710,11 @@ def verdict(task_id, kind, sha, notes):
         bd_run(p, ["comment", task_id, f"review: {kind} {head[:10]}\n{notes}"], timeout=60, tries=1)
     labels = [l for l in t.get("labels") or [] if l.startswith(("module:", "machine:"))] + ["review-tail"]
     tails = []
+    known = re.compile(rf"\b{re.escape(task_id.rsplit('-', 1)[0])}-[a-z0-9]+(\.\d+)*\b")
     for text in TAIL.findall(notes):
+        if known.search(text) or TAIL_DONE.search(text):  # refers to a tail that exists: no new task
+            tails.append(f"не завожу (уже есть): {text.strip()[:60]}")
+            continue
         args = ["create", text.strip()[:120], "-t", "task", "-l", ",".join(labels), "--deps", f"discovered-from:{task_id}",
                 "-d", f"Хвост ревью {task_id}: {text.strip()}", "--silent"]
         if t.get("parent"):
@@ -840,9 +851,15 @@ def coverage():
     return 1 if miss else 0
 
 
+# The instruction files say to write the `rtk` prefix explicitly: the hook then has nothing to rewrite.
+RTK_PREFIX_RULE = re.compile(r"prefix\b.{0,60}\brtk\b|префикс.{0,60}\brtk\b", re.I)
+
+
 def rewriting_hooks():
-    """PreToolUse hooks on Bash that rewrite commands (RTK and the like): in auto mode every rewritten call is
-    refused ("a hook changed this call's input") — 283 lost turns in the retro."""
+    """PreToolUse hooks on Bash that rewrite commands (RTK and the like): auto mode reviews the call as the model
+    wrote it, so a call the hook rewrites afterwards is refused ("a hook changed this call's input") — ~2% of Bash
+    calls in the retro. A command that already starts with `rtk` is left unchanged, so the fix is the prefix rule
+    in CLAUDE.md, not turning RTK off. Returns (hooks, prefix rule found)."""
     found = []
     for f in (Path("~/.claude/settings.json").expanduser(), ROOT / ".claude" / "settings.local.json"):
         try:
@@ -853,7 +870,10 @@ def rewriting_hooks():
             if re.search(h.get("matcher") or ".*", "Bash"):
                 found += [f"{f}: {x.get('command', '')[:60]}" for x in h.get("hooks", [])
                           if re.search(r"\brtk\b|rewrite", x.get("command", ""), re.I)]
-    return found
+    rule = any(RTK_PREFIX_RULE.search(read(f)) for f in (
+        Path("~/.claude/CLAUDE.md").expanduser(), Path("~/.claude/RTK.md").expanduser(),
+        ROOT / "CLAUDE.md", ROOT / "CLAUDE.local.md"))
+    return found, rule
 
 
 def doctor():
@@ -885,9 +905,12 @@ def doctor():
     if shutil.which("node") and wake.is_file():
         rc, out = run(["node", str(wake), "--check"], timeout=60)
         rows.append(f"{'ok ' if rc == 0 else 'НЕТ'} wake: {out.strip().splitlines()[-1][:160] if out.strip() else rc}")
-    for hook in rewriting_hooks():
-        rows.append(f"⚠  хук PreToolUse переписывает Bash ({hook}) — в auto mode такие вызовы отклоняются; выключи его "
-                    "для проектов Longhaul (docs/ONBOARDING.md Longhaul)")
+    hooks, rule = rewriting_hooks()
+    for hook in hooks:
+        rows.append(f"ok  хук PreToolUse переписывает Bash ({hook}); правило «пиши префикс rtk сам» есть" if rule else
+                    f"⚠  хук PreToolUse переписывает Bash ({hook}) — в auto mode переписанный вызов отклоняется; "
+                    "не выключай его, а добавь в ~/.claude/CLAUDE.md правило писать префикс `rtk` самому "
+                    "(docs/ONBOARDING.md Longhaul)")
     print("\n".join(rows))
     return 0
 

@@ -12,6 +12,8 @@ Refuses unless:
 - verify is green on HEAD: the CI run on this SHA (verify = "ci"; --trust-ci forces it) or the local evidence
   <git-common-dir>/longhaul/verify/<sha> (verify = "local");
 - gitleaks (if installed) finds no secrets in the branch commits — checked before the push.
+A branch behind origin/main (branch protection wants it up to date) is rebased under the land lock: the same patch
+keeps the approve; a changed patch is pushed and goes back to review; a conflict goes back to the worker.
 CI is awaited with `gh run watch`. --queue: run in the background (log in .longhaul/tmp/land-<id>.log); the
 result comes to the lead as a wake event.
 """
@@ -64,6 +66,43 @@ def code_lines(base, head):
         if a != "-" and not NOT_CODE.search(path):
             n += int(a) + int(d)
     return n
+
+
+def worktree_of(branch):
+    """Path of the worktree that has `branch` checked out, or None."""
+    for block in git("worktree", "list", "--porcelain").split("\n\n"):
+        if f"branch refs/heads/{branch}" in block:
+            return block.splitlines()[0][len("worktree "):]
+    return None
+
+
+def rebase_on_main(p, task_id, branch, head):
+    """HEAD of `branch` rebased on a fresh origin/main (as is, if main is already in it); dies on a conflict."""
+    run(["git", "fetch", "-q", "origin", "main"], timeout=60)
+    if run(["git", "merge-base", "--is-ancestor", "origin/main", head])[0] == 0:
+        return head
+    wt, tmp = worktree_of(branch), None
+    if wt and git("-C", wt, "status", "--porcelain"):
+        die(f"ветка {branch} позади main, а в её worktree {wt} есть незакоммиченное — rebase не делаю")
+    if not wt:  # the branch is not checked out anywhere: rebase in a detached temporary worktree
+        tmp = wt = str(common_dir() / "longhaul" / f"rebase-{task_id}")
+        run(["git", "worktree", "remove", "--force", tmp])
+        rc, out = run(["git", "worktree", "add", "-q", "--detach", tmp, head])
+        if rc != 0:
+            die(f"rebase: worktree не создалась: {out.strip()[-200:]}")
+    rc, out = run(["git", "-C", wt, "rebase", "-q", "origin/main"], timeout=300)
+    new = git("-C", wt, "rev-parse", "HEAD")
+    if rc != 0:
+        run(["git", "-C", wt, "rebase", "--abort"])
+    elif tmp:
+        run(["git", "branch", "-f", branch, new])
+    if tmp:
+        run(["git", "worktree", "remove", "--force", tmp])
+    if rc != 0:
+        bd_run(p, ["update", task_id, "--status", "approved"], tries=1)
+        die(f"ветка {branch} конфликтует с main: rebase на origin/main (воркер); тот же патч сохранит approve")
+    print(f"  ветка отстала от main — rebase: {head[:10]} → {new[:10]}", flush=True)
+    return new
 
 
 def queue(argv):
@@ -146,13 +185,20 @@ def main(argv):
     except BlockingIOError:
         print("land: другой land идёт — жду своей очереди…", flush=True)
         fcntl.flock(lock, fcntl.LOCK_EX)
+    if mode == "ci":  # main may have moved while we waited for the lock
+        new = rebase_on_main(p, task_id, branch, head)
+        if new != head and needs_review and not same_change(sha, new):
+            run(["git", "push", "-q", "--force-with-lease", "-u", "origin", f"{branch}:{branch}"], timeout=180)
+            bd_run(p, ["update", task_id, "--status", "review"], tries=1)
+            die(f"после rebase на main патч изменился (main правил те же места): нужно ревью на {new[:10]}")
+        moved, head = moved or (approved and new != head), new
     if moved:
         bd_run(p, ["update", task_id, "--set-metadata", f"review_sha={head}"], tries=1)
         bd_run(p, ["comment", task_id, f"land: approve {sha[:10]} перенесён на {head[:10]} — тот же патч (patch-id)"], tries=1)
     if lead and no_review and code > LEAD_CODE_MAX:
         bd_run(p, ["comment", task_id, f"land: без ревью ({code} строк кода): {no_review}"], tries=1)
 
-    rc, out = run(["git", "push", "-q", "-u", "origin", f"{branch}:{branch}"], timeout=180)
+    rc, out = run(["git", "push", "-q", "--force-with-lease", "-u", "origin", f"{branch}:{branch}"], timeout=180)
     if rc != 0:
         die(f"git push: {out.strip()[-300:]}")
     rc, out = run(["gh", "pr", "list", "--head", branch, "--state", "open", "--json", "number,url"], timeout=60)
@@ -193,7 +239,10 @@ def main(argv):
         die(f"PR #{num} конфликтует с main: rebase ветки на origin/main (воркер); тот же патч сохранит approve")
     rc, out = run(["gh", "pr", "merge", str(num), "--squash", "--match-head-commit", head], timeout=180)
     if rc != 0:
-        die(f"gh pr merge: {out.strip()[-300:]}")
+        bd_run(p, ["update", task_id, "--status", "approved"], tries=1)
+        why = "ветка отстала от main (смержили мимо land) — запусти land ещё раз: он сделает rebase" \
+            if "not up to date" in out else out.strip()[-300:]
+        die(f"gh pr merge: {why}")
     rc, out = bd_run(p, ["close", task_id, "--reason", f"PR #{num} смержен: {t.get('title', '')[:200]}"])
     done = f"✓ PR #{num} смержен; bd {task_id}: {'закрыта' if rc == 0 else 'не закрылась — ' + out.strip()[-120:]}"
     print(done)
@@ -201,14 +250,12 @@ def main(argv):
         notify_lead(f"land {task_id}: {done}", "land")
 
     run(["git", "fetch", "-q", "--prune", "origin"], timeout=120)
-    for block in git("worktree", "list", "--porcelain").split("\n\n"):
-        if f"branch refs/heads/{branch}" in block:
-            path = block.splitlines()[0][len("worktree "):]
-            if git("-C", path, "status", "--porcelain"):
-                print(f"  worktree {path} оставлена: есть незакоммиченное")
-            else:
-                run(["git", "worktree", "remove", "--force", path])
-                print(f"  убрана worktree {path}")
+    path = worktree_of(branch)
+    if path and git("-C", path, "status", "--porcelain"):
+        print(f"  worktree {path} оставлена: есть незакоммиченное")
+    elif path:
+        run(["git", "worktree", "remove", "--force", path])
+        print(f"  убрана worktree {path}")
     run(["git", "branch", "-D", branch])
     run(["git", "push", "-q", "origin", "--delete", branch], timeout=60)
     lock.close()
