@@ -34,6 +34,7 @@ Every failure of a route, except `/api/rpc` (§5), is `{ "error": { "code": stri
 | 403 | `FORBIDDEN_ORIGIN` | Origin check failed. |
 | 403 | `NOT_ALLOWED` | `/api/send` body is outside the allow-list (§6). |
 | 404 | `NOT_FOUND` | Unknown route, quote or order. |
+| 405 | `METHOD_NOT_ALLOWED` | A known route called with another HTTP method. |
 | 409 | a `line` error name, unchanged: `NotFound`, `LineClosed`, `OverLimit`, `InsufficientLine`, `StaleRate`, `UnknownCurrency` | A simulation of `line.preview` returned that contract error (line.md §6). |
 | 409 | `CONFLICT` | Gaian answered `CONFLICT`. |
 | 422 | `QR_INVALID`, `USER_NOT_ELIGIBLE` | Gaian answered with that code. |
@@ -65,7 +66,11 @@ Contract error names keep their PascalCase (`NotFound`); the server's own codes 
 ```ts
 type ApiError = { error: { code: string; message: string } };
 
-type Health = { network: "testnet"; latestLedger: number; line: string; quakeRegistry: string; settlementUsdc: string };
+// `line`, `quakeRegistry` and `settlementUsdc` are null until the first deploy writes deployments/testnet.json.
+type Health = {
+  network: "testnet"; latestLedger: number;
+  line: string | null; quakeRegistry: string | null; settlementUsdc: string | null;
+};
 
 type SendRequest = { func: string; auth: string[] } | { xdr: string };
 
@@ -125,10 +130,10 @@ Field notes:
 
 ## 5. `/api/rpc`: method allow-list
 
-- The body is one JSON-RPC 2.0 request object. An array (batch) is answered with JSON-RPC error `-32600`.
-- Allowed methods, read and simulate only: `getHealth`, `getNetwork`, `getLatestLedger`, `getVersionInfo`, `getFeeStats`, `getLedgerEntries`, `getEvents`, `getTransaction`, `simulateTransaction`.
-- Any other method, `sendTransaction` included, is not forwarded. The answer is HTTP 200 with `{ "jsonrpc": "2.0", "id": <id>, "error": { "code": -32601, "message": "Method not allowed" } }`.
-- An allowed request is forwarded unchanged to `STELLAR_RPC_URL`. The upstream status and body come back unchanged.
+- The body is one JSON-RPC 2.0 request object. An array (batch) or a body that is not a JSON-RPC request is answered with HTTP 400 and JSON-RPC error `-32600`.
+- Allowed methods, read and simulate only: `getHealth`, `getNetwork`, `getLatestLedger`, `getVersionInfo`, `getFeeStats`, `getLedgerEntries`, `getLedgers`, `getEvents`, `getTransaction`, `getTransactions`, `simulateTransaction`.
+- Any other method, `sendTransaction` included, is not forwarded. The answer is HTTP 403 with `{ "jsonrpc": "2.0", "id": <id>, "error": { "code": -32601, "message": "Method not allowed: <method>" } }`: a refused write shows as a failed request in the network log.
+- An allowed request is forwarded to `STELLAR_RPC_URL` and the upstream JSON-RPC answer comes back with HTTP 200. An upstream failure (not 2xx, timeout, not JSON) is HTTP 502 with JSON-RPC error `-32603`.
 - The browser's Stellar SDK and wallet kit use `/api/rpc` as their RPC URL. The browser never talks to another RPC (AC-12, INV-3).
 
 ## 6. `/api/send`: write allow-list
@@ -189,7 +194,7 @@ Chain calls that have no route: the web reads and simulates through `/api/rpc` (
 2. Stroops and Gaian decimals travel as strings; ids as numbers; times as milliseconds.
 3. The Origin check covers every `POST` route except the tick, not only `/api/send`.
 4. The server's own error codes and the HTTP statuses of §3. Gaian codes other than the three named ones become `UPSTREAM`.
-5. RPC allow-list of nine methods; a blocked method gets JSON-RPC error `-32601` with HTTP 200; batches are refused.
+5. RPC allow-list of eleven read and simulate methods; a blocked method gets JSON-RPC error `-32601` with HTTP 403; batches are refused with HTTP 400.
 6. `/api/send` with `{ xdr }` accepts only an envelope with exactly one `invokeHostFunction` operation.
 7. `/api/feed`: `days` 1–7; raw feed values; `emsc` only when it agrees within the registry tolerances; `txHash` may be `null`.
 8. `TickResponse` and `RateResponse` shapes.

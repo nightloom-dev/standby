@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Every machine check of the repo. CI runs exactly this script.
+# Prints one line per step and stops at the first failure, showing that step's output.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+step() {
+  local name=$1 log
+  shift
+  log=$(mktemp)
+  if "$@" >"$log" 2>&1; then
+    echo "ok    $name"
+    rm -f "$log"
+  else
+    echo "FAIL  $name"
+    cat "$log"
+    rm -f "$log"
+    exit 1
+  fi
+}
+
+# Succeeds only when the pattern is in none of the given tracked or not-yet-committed files.
+# Prints file names only, so a hit never copies a secret into the CI log.
+# This script and the lockfile (integrity hashes) are never searched.
+absent() {
+  local pattern=$1 status=0
+  shift
+  git grep --untracked -lIE "$pattern" -- "$@" ':!scripts/verify' ':!package-lock.json' || status=$?
+  [[ $status -eq 1 ]] # 0 = found, 1 = not found, anything else = git failed
+}
+
+step "typecheck" npm run --silent typecheck
+step "test" npm run --silent test
+step "lint:deps" npm run --silent lint:deps
+step "build web" npm run --silent build
+step "scan-bundle self-test" node scripts/scan-bundle.mjs --self-test
+step "scan-bundle web/dist (AC-12)" node scripts/scan-bundle.mjs web/dist
+
+# INV-1: testnet only. docs/spec states the rule, so it is the one place allowed to name these.
+step "INV-1 testnet only" absent \
+  'Public Global Stellar Network|[Mm][Aa][Ii][Nn][Nn][Ee][Tt]|[Pp][Uu][Bb][Nn][Ee][Tt]|Networks\.PUBLIC|horizon\.stellar\.org|api\.gaian\.network' \
+  . ':!docs/spec'
+
+# INV-5: port 3000 is never used.
+step "INV-5 no port 3000 in config" absent '(^|[^0-9])3000([^0-9]|$)' \
+  '*package.json' 'vercel.json' '*.config.*' 'server/dev.ts' '.github'
+step "INV-5 no vercel dev, no :3000 in code" absent 'vercel dev|:3000([^0-9]|$)' \
+  web server api e2e scripts '*package.json'
+
+# AC-12: a VITE_ variable is inlined into the bundle, so none may be named like a secret.
+# Checked in the sources: the built bundle no longer carries the variable's name.
+step "AC-12 no secret-named VITE_ variable" absent 'VITE_[A-Z0-9_]*(KEY|SECRET|TOKEN)' web api .github vercel.json
+
+# INV-2: Stellar secret seeds, private key blocks, GitHub tokens.
+step "no secrets in tracked files" absent \
+  '(^|[^A-Z2-7])S[A-Z2-7]{55}([^A-Z2-7]|$)|-----BEGIN [A-Z ]*PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{50,}|(GAIAN_API_KEY|GAIAN_API_SECRET|CHANNELS_API_KEY|TICK_TOKEN|VERCEL_TOKEN|[A-Z_]*_SECRETS?)=[A-Za-z0-9_+/-]{8,}' \
+  .
+
+# ---- Rust: owner A extends this block (contract build, circuits) ----
+if [[ -f Cargo.toml ]] && command -v cargo >/dev/null; then
+  step "cargo fmt" cargo fmt --all --check
+  step "cargo clippy" cargo clippy --workspace --all-targets -- -D warnings
+  step "cargo test" cargo test --workspace
+else
+  echo "skip  rust (no Cargo.toml at the root, or cargo is not installed)"
+fi
+# ---- end of the Rust block ----
+
+echo "verify: all steps passed"

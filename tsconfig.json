@@ -1,0 +1,13 @@
+{
+  // Node side: the Vercel function, the server, the API package and tool configs.
+  // The Vercel Node builder compiles api/ with this file: it reads "module" from here, not
+  // from the base, and needs rewriteRelativeImportExtensions (in the base) to turn the
+  // ".ts" import paths into ".js".
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "types": ["node"]
+  },
+  "include": ["api", "server", "packages/api", "web/vite.config.ts"]
+}

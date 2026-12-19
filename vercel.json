@@ -1,0 +1,12 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "buildCommand": "npm run build",
+  "outputDirectory": "web/dist",
+  "functions": {
+    "api/*.ts": {
+      "includeFiles": "deployments/**"
+    }
+  },
+  "rewrites": [{ "source": "/api/(.*)", "destination": "/api/[...route]" }]
+}
