@@ -7,14 +7,15 @@ import { formatUnits, formatUsdc } from "../amounts/index.ts";
 import { QuakeMap } from "../map/index.tsx";
 import { usePorts, type Wallet } from "../ports.ts";
 import { Link, useRouter } from "../router/index.tsx";
-import { buttonClass, formatMoment, Skeleton, type Spike, Stat, SummaryBar, Trace, useNow } from "../ui/index.ts";
+import { Busy, buttonClass, formatMoment, Skeleton, type Spike, Stat, SummaryBar, Trace, useNow } from "../ui/index.ts";
 import { LoadError, useLoad } from "./load.tsx";
 import { spendable } from "./line-data.ts";
 import { hex, loadMom, type MomData } from "./mom-data.ts";
 import { inFiat, OpenCard, StandbyCard, UnlockCard } from "./MomLine.tsx";
-import { MomPay, PayTrail } from "./MomPay.tsx";
+import { MomPay } from "./MomPay.tsx";
 import { HomeStep, LinkHome, markersOf, NoLine } from "./MomSetup.tsx";
 import type { Payment } from "./payment.ts";
+import { PayTrail } from "./PayTrail.tsx";
 import { SignedInAs, useSession, WalletStep } from "./session.tsx";
 import "./mom.css";
 
@@ -40,10 +41,10 @@ const WELCOME = (
 
 function Waiting() {
   return (
-    <div className="duo" role="status" aria-busy="true" aria-label="Loading">
+    <Busy label="Loading" className="duo">
       <Skeleton height="16rem" />
       <Skeleton height="16rem" />
-    </div>
+    </Busy>
   );
 }
 

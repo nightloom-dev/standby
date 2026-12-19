@@ -6,7 +6,7 @@ import { parseUnits } from "../amounts/index.ts";
 import { PortError, type Rule, usePorts } from "../ports.ts";
 import { TxLink } from "../receipts/index.tsx";
 import { Link, useRouter } from "../router/index.tsx";
-import { Button, buttonClass, Card, Checkbox, Field, Skeleton, StepTitle, useToast } from "../ui/index.ts";
+import { Busy, Button, buttonClass, Card, Checkbox, Field, Skeleton, StepTitle, useToast } from "../ui/index.ts";
 import { ActionError, LoadError, useAction } from "./load.tsx";
 import { SignedInAs, useSession, WalletStep } from "./session.tsx";
 
@@ -152,7 +152,13 @@ export function NewLine() {
   const { session, signIn, retry } = useSession();
   const [done, setDone] = useState<Created | null>(null);
   let body;
-  if (session.state === "loading") body = <Skeleton height="18rem" />;
+  if (session.state === "loading") {
+    body = (
+      <Busy label="Loading your wallet">
+        <Skeleton height="18rem" />
+      </Busy>
+    );
+  }
   else if (session.state === "error") body = <LoadError error={session.error} onRetry={retry} />;
   else if (session.data === null) {
     body = (

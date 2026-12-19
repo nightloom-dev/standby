@@ -6,12 +6,12 @@ import { ArrowLeft, Fingerprint, QrCode, RotateCcw } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { formatFiat, formatUsdc, parseUnits } from "../amounts/index.ts";
 import { type Spend, usePorts } from "../ports.ts";
-import { AddressLink, ReceiptRow, shortId, SpendReceipt } from "../receipts/index.tsx";
+import { AddressLink, SpendReceipt, spendState } from "../receipts/index.tsx";
 import { QrInput } from "../scan/index.tsx";
 import { Button, Card, Checkbox, Field, type StepState, Steps, StepTitle, useNow } from "../ui/index.ts";
 import { type LineData, zeroShareNote } from "./line-data.ts";
 import { ActionError, useAction } from "./load.tsx";
-import { newPayment, pay, type Payment, type PayStep } from "./payment.ts";
+import { isSigned, newPayment, pay, type Payment, type PayStep } from "./payment.ts";
 
 const STEPS: { step: PayStep; label: string }[] = [
   { step: "order", label: "Placing the order with Gaian" },
@@ -59,7 +59,7 @@ function Scan({ lineId, rate, onQuote, onCancel }: { lineId: number; rate: RateR
           error={tried && (fiat === null || fiat === 0n) ? "An amount above zero, with at most two decimals." : null}
           hint="What the merchant asks for. The quote shows it in USDC with Gaian's fees."
         />
-        <Checkbox label="Sandbox: make this payout fail, to see the refund" checked={fail} onChange={(event) => setFail(event.target.checked)} />
+        <Checkbox label="Sandbox: ask Gaian to fail this payout" checked={fail} onChange={(event) => setFail(event.target.checked)} />
         {error === null ? null : <ActionError error={error} />}
         <div className="step__actions">
           <Button type="submit" tone="primary" busy={busy}>
@@ -89,9 +89,9 @@ function Quote({
   data: LineData;
   onTrail: (payment: Payment) => void;
   onPaid: (spend: Spend, pay: PayStatusResponse | null) => void;
-  /** Back to the QR, while nothing has been signed. */
+  /** Back to the QR: only while the passkey has not been asked, or once the spend is lost. */
   onBack: () => void;
-  /** Back to mom's line, once the spend is on-chain. */
+  /** Back to mom's line, once the passkey was asked: money may be moving. */
   onLeave: () => void;
 }) {
   const ports = usePorts();
@@ -109,7 +109,8 @@ function Quote({
   }, []);
   const left = Math.max(0, Math.ceil((quote.expiresAtMs - now) / 1000));
   const expired = left === 0 && step === null;
-  const signed = payment.current.spendTxHash !== null;
+  const signed = isSigned(payment.current);
+  const code = error?.code;
   const note = zeroShareNote(quote.shares, data);
 
   const confirm = () =>
@@ -123,7 +124,8 @@ function Quote({
       });
       if (alive.current) onPaid(done.spend, done.pay);
     });
-  const at = STEPS.findIndex((each) => each.step === step);
+  // A failed signature is watched for in the signing row: it may still land.
+  const at = STEPS.findIndex((each) => each.step === (step === "watch" ? "sign" : step));
   const stateOf = (index: number): StepState => (index < at ? "done" : index > at ? "todo" : error !== null ? "failed" : "busy");
 
   return (
@@ -172,48 +174,39 @@ function Quote({
           {expired ? "This quote has expired." : `Gaian holds this quote for ${left} s.`}
         </p>
       ) : (
-        <Steps label="Paying" items={STEPS.map(({ label }, index) => ({ label, state: stateOf(index) }))} />
+        <Steps
+          label="Paying"
+          items={STEPS.map(({ step: each, label }, index) => ({
+            label: each === "sign" && step === "watch" ? "Looking on-chain for the spend your passkey signed" : label,
+            state: stateOf(index),
+          }))}
+        />
       )}
-      {fail ? <p className="faint">Sandbox: this payout is set to fail, so the family is refunded.</p> : null}
+      {fail ? (
+        <p className="faint">
+          Sandbox: Gaian is asked to fail this payout. Whether that ends in a refund or in review is not checked live
+          yet; the family line shows which.
+        </p>
+      ) : null}
       {error === null ? null : <ActionError error={error} />}
       <div className="step__actions">
-        {expired ? (
+        {expired || code === "SPEND_LOST" ? (
           <Button tone="primary" onClick={onBack}>
             <RotateCcw size={16} aria-hidden="true" />
             Get a new quote
           </Button>
-        ) : (
+        ) : code === "ORDER_CLOSED" ? null : (
           <Button tone="primary" busy={busy} disabled={step !== null && error === null} onClick={confirm}>
             <Fingerprint size={16} aria-hidden="true" />
             {error === null ? "Confirm with passkey" : "Try again"}
           </Button>
         )}
-        <Button tone="ghost" disabled={busy && step !== "poll"} onClick={signed ? onLeave : onBack}>
+        <Button tone="ghost" disabled={busy && step !== "watch" && step !== "poll"} onClick={signed ? onLeave : onBack}>
           <ArrowLeft size={16} aria-hidden="true" />
           {signed ? "Back to my line" : "Back"}
         </Button>
       </div>
     </Card>
-  );
-}
-
-/** The payment's transactions as they land, each on stellar.expert: the column beside the quote. */
-export function PayTrail({ payment }: { payment: Payment }) {
-  const { order, status } = payment;
-  return (
-    <section className="card trail" aria-label="This payment on testnet" aria-live="polite">
-      <h2 className="label">This payment on testnet</h2>
-      <dl className="receipt__rows">
-        <div className="receipt__row">
-          <dt>Gaian order</dt>
-          <dd>{order === null ? <span className="faint">not yet</span> : <span className="mono">{shortId(order.orderId, 8, 4)}</span>}</dd>
-        </div>
-        <ReceiptRow label="Spend transaction" hash={payment.spendTxHash} />
-        <ReceiptRow label="Gaian payment transaction" hash={payment.paymentTxHash} />
-        <ReceiptRow label={status?.outcome === "refunded" ? "Refund transaction" : "Settle transaction"} hash={status?.settleTxHash} />
-      </dl>
-      {status === null ? null : <p className="faint">Gaian says &ldquo;{status.statusLabel}&rdquo;</p>}
-    </section>
   );
 }
 
@@ -261,16 +254,19 @@ export function MomPay({
   }
   const { quote, spend, pay } = stage;
   const note = zeroShareNote(spend.shares, data);
+  const state = spendState(spend, pay);
   return (
     <Card className="step">
       <StepTitle>
-        {spend.status === "paid"
+        {state === "paid"
           ? `Paid ${formatFiat(quote.fiatAmount, quote.fiatCurrency)} to ${quote.beneficiaryName ?? "the merchant"}`
-          : spend.status === "refunded"
-            ? "The payout failed, and the family got every share back"
-            : "Gaian is still working on it"}
+          : state === "refunded"
+            ? "The payout failed, and each share went back"
+            : state === "review"
+              ? "The payout failed after our payment went out"
+              : "Gaian is still working on it"}
       </StepTitle>
-      {spend.status === "pending" ? (
+      {state === "pending" ? (
         <p className="muted">The spend is on-chain. Gaian has not finished yet; the family line shows the outcome once it has.</p>
       ) : null}
       <SpendReceipt spend={spend} pay={pay} names={data.names} />

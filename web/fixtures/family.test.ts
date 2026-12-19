@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import { isReplay } from "../src/receipts/index.tsx";
 import { createChain, lineState, preview, settle, split, submit } from "./chain.ts";
 import { ledger, line, MOM_WALLET, payers, registryQuake, spends, unlocks } from "./family.ts";
+import { createPay, SAMPLE_QR } from "./pay.ts";
 import { LIVE_QUAKE_ID } from "./quakes.ts";
 
 const sum = (values: string[]): bigint => values.reduce((total, value) => total + BigInt(value), 0n);
@@ -65,4 +66,21 @@ test("unlock, a spend that covers an empty wallet, and its refund keep the books
   expect(state.line.used).toBe(line.used);
   expect(state.payers[0]?.balance).toBe(payers[0]?.balance);
   expect(() => settle(chain, id, true)).toThrow("settled");
+});
+
+test("a sandbox payout that fails after our payment went out ends in review, and nothing is settled", () => {
+  const chain = createChain();
+  const pay = createPay(chain);
+  const now = Date.now();
+  submit(chain, MOM_WALLET, { fn: "unlock", lineId: 1, quakeId: LIVE_QUAKE_ID, proof: { a: new Uint8Array(), b: new Uint8Array(), c: new Uint8Array() } }, now);
+  const quote = pay.payQuote({ lineId: 1, qrString: SAMPLE_QR, fiatAmount: "800" });
+  const { orderId, amountStroops } = pay.payOrder({ quoteId: quote.quoteId, simulate: "fail" });
+  const { txHash } = submit(chain, MOM_WALLET, { fn: "spend", lineId: 1, amount: amountStroops, orderRef: orderId }, now);
+  pay.paySend({ orderId, spendTxHash: txHash });
+  expect(pay.payStatus(orderId).outcome).toBe("pending");
+  const review = pay.payStatus(orderId);
+  expect(review).toMatchObject({ outcome: "review", status: 20, statusLabel: "failed", settleTxHash: null });
+  // The shares stay held: the spend is still pending and counts as used.
+  expect(chain.spends.at(-1)?.status).toBe("pending");
+  expect(lineState(chain, 1).line.used).toBe((BigInt(line.used) + BigInt(amountStroops)).toString());
 });

@@ -7,6 +7,7 @@ import { type MapQuake, QuakeMap } from "../map/index.tsx";
 import { usePorts } from "../ports.ts";
 import { Link, useRouter } from "../router/index.tsx";
 import {
+  Busy,
   Button,
   buttonClass,
   Card,
@@ -210,14 +211,16 @@ export function Feed({ health }: { health: Loaded<Health> }) {
         </div>
         <section className="feed__list" aria-label="Events">
           {feed.state === "loading" ? (
-            <ul className="quakes" aria-busy="true" aria-label="Loading events">
-              {[0, 1, 2, 3, 4].map((row) => (
-                <li key={row} className="quake">
-                  <Skeleton width="3.5rem" height="2.5rem" />
-                  <Skeleton width="70%" height="1.25rem" />
-                </li>
-              ))}
-            </ul>
+            <Busy label="Loading events">
+              <ul className="quakes">
+                {[0, 1, 2, 3, 4].map((row) => (
+                  <li key={row} className="quake">
+                    <Skeleton width="3.5rem" height="2.5rem" />
+                    <Skeleton width="70%" height="1.25rem" />
+                  </li>
+                ))}
+              </ul>
+            </Busy>
           ) : feed.state === "error" ? (
             <LoadError error={feed.error} onRetry={reload} />
           ) : quakes.length === 0 ? (

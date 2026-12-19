@@ -4,7 +4,7 @@ import { Activity, LockOpen, Receipt, WalletCards } from "lucide-react";
 import { useState } from "react";
 import { formatUnits, formatUsdc } from "../amounts/index.ts";
 import type { Quake } from "../ports.ts";
-import { isReplay, ReplayLabel, shortId, SpendReceipt, SpendStatusChip, TxLink } from "../receipts/index.tsx";
+import { isReplay, ReplayLabel, shortId, SpendReceipt, spendState, SpendStatusChip, TxLink } from "../receipts/index.tsx";
 import { Button, Chip, Dialog, EmptyState, formatMoment, Time } from "../ui/index.ts";
 import type { LineData } from "./line-data.ts";
 
@@ -38,7 +38,7 @@ export function SpendsPanel({ data, now }: { data: LineData; now: number }) {
               <span className="row__figure num">
                 {formatUsdc(spend.amount)} <span className="stat__unit">USDC</span>
               </span>
-              <SpendStatusChip status={spend.status} />
+              <SpendStatusChip status={spendState(spend, pay)} />
             </div>
             <p className="row__meta">
               Spend #{spend.spendId} · <Time ms={spend.timeMs} now={now} /> · order{" "}

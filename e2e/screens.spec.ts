@@ -147,23 +147,28 @@ for (const width of WIDTHS) {
       await check(page, "mom-8-receipt");
       await press(page, page.getByRole("button", { name: "Done" }));
 
-      // A second payment set to fail in the sandbox: the family gets every share back.
+      // A second payment Gaian is asked to fail: in the fixture it fails after our payment went
+      // out, so the server refunds nothing and the order needs review (server-api.md §7 step 6.4).
       await expect(title).toHaveText("Ready to pay");
       await press(page, page.getByRole("button", { name: "Pay a merchant" }));
       await type(page, page.getByLabel(/QR text/), qr);
       await type(page, page.getByLabel("Amount in PHP"), "800");
-      await press(page, page.getByRole("checkbox", { name: /make this payout fail/ }), "Space");
+      await press(page, page.getByRole("checkbox", { name: /ask Gaian to fail this payout/ }), "Space");
       await press(page, page.getByRole("button", { name: "Get a quote" }));
+      await expect(page.getByText(/ends in a refund or in review is not checked live yet/)).toBeVisible();
       await press(page, page.getByRole("button", { name: "Confirm with passkey" }));
-      await expect(title).toHaveText("The payout failed, and the family got every share back", { timeout: 15_000 });
-      await expect(page.locator(".receipt").getByRole("link", { name: /Refund transaction/ })).toBeVisible();
-      await check(page, "mom-9-refund");
+      await expect(title).toHaveText("The payout failed after our payment went out", { timeout: 15_000 });
+      await expect(page.locator(".receipt").getByText("Needs review", { exact: true })).toBeVisible();
+      await expect(page.locator(".receipt")).toContainText("stay held until a person settles it with Gaian");
+      await expect(trail.getByText("Needs review", { exact: true })).toBeVisible();
+      await check(page, "mom-9-review");
       await press(page, page.getByRole("button", { name: "Done" }));
 
       await press(page, page.getByRole("link", { name: "See the family line #1" }));
       await expect(page.getByRole("heading", { level: 1 })).toContainText(/Line #1, open for 4\d h\./);
       await page.getByRole("tab", { name: /Spends/ }).click();
       await expect(page.locator(".row")).toHaveCount(4);
+      await expect(page.locator(".row").first().getByText("Needs review", { exact: true })).toBeVisible();
       await page.getByRole("tab", { name: /Unlocks/ }).click();
       await expect(page.locator(".row")).toHaveCount(2);
       await expect(page.getByText("REPLAY", { exact: true })).toHaveCount(1);
@@ -221,15 +226,15 @@ for (const width of WIDTHS) {
 test("loading states: each screen while its first read is on the way", async ({ page }) => {
   // `?hold` makes the preview's fixture ports never answer, so each screen stays on its loading state.
   const states: [string, string][] = [
-    ["/", ".quakes[aria-busy=true]"],
-    ["/line/1", "[role=status][aria-busy=true]"],
-    ["/mom", "[role=status][aria-busy=true]"],
-    ["/join/1", ".skeleton"],
-    ["/family/new", ".skeleton"],
+    ["/", "Loading events"],
+    ["/line/1", "Loading the line"],
+    ["/mom", "Loading"],
+    ["/join/1", "Loading the line"],
+    ["/family/new", "Loading your wallet"],
   ];
-  for (const [path, loading] of states) {
+  for (const [path, label] of states) {
     await open(page, `${path}?hold`);
-    await expect(page.locator(loading).first()).toBeVisible();
+    await expect(page.locator(`[role=status][aria-busy=true][aria-label="${label}"]`)).toBeVisible();
     await check(page, null);
   }
 });

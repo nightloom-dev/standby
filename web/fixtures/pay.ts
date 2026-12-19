@@ -1,6 +1,7 @@
 // The fixture server's pay flow (server-api.md §7): a Gaian quote with the line's preview, an
-// order, the payment after the spend, and an order status that settles the spend on the
-// second poll, as the real server settles on the poll that sees a terminal Gaian status.
+// order, the payment after the spend, and an order status that turns final on the second poll,
+// as the real server decides on the poll that sees a terminal Gaian status. A sandbox failure
+// comes after our payment went out, so it ends in review; recorded spend #2 shows a refund.
 import type { PayOrderRequest, PayOrderResponse, PayQuoteRequest, PayQuoteResponse, PaySendRequest, PaySendResponse, PayStatusResponse } from "@standby/api";
 import { parseUnits } from "../src/amounts/index.ts";
 import { PortError } from "../src/ports.ts";
@@ -85,13 +86,16 @@ export function createPay(chain: Chain) {
       if (spend === null || order.paymentTxHash === null || order.polls < 2) {
         return { ...base, status: 4, statusLabel: "processing", outcome: "pending", settleTxHash: null };
       }
+      if (order.fail) {
+        // Gaian closed the order after our payment went out: the server refunds nothing and the
+        // spend stays pending until a person settles it with Gaian (server-api.md §7 step 6.4).
+        return { ...base, status: 20, statusLabel: "failed", outcome: "review", settleTxHash: null };
+      }
       if (order.settleTxHash === null) {
-        settle(chain, spend.spendId, !order.fail);
+        settle(chain, spend.spendId, true);
         order.settleTxHash = randomHex();
       }
-      return order.fail
-        ? { ...base, status: 20, statusLabel: "failed", outcome: "refunded", settleTxHash: order.settleTxHash }
-        : { ...base, status: 10, statusLabel: "completed", outcome: "paid", settleTxHash: order.settleTxHash };
+      return { ...base, status: 10, statusLabel: "completed", outcome: "paid", settleTxHash: order.settleTxHash };
     },
   };
 }

@@ -8,6 +8,7 @@ import { usePorts } from "../ports.ts";
 import { AddressLink, shortId } from "../receipts/index.tsx";
 import { Link, useRouter } from "../router/index.tsx";
 import {
+  Busy,
   buttonClass,
   Card,
   EmptyState,
@@ -196,11 +197,11 @@ function Body({ lineId, data }: { lineId: number; data: LineData }) {
 function Loading({ lineId }: { lineId: number }) {
   return (
     <Frame lineId={lineId} tail="reading the chain…">
-      <div role="status" aria-busy="true" aria-label="Loading the line" className="line__wait">
+      <Busy label="Loading the line" className="line__wait">
         <Skeleton height="11rem" />
         <Skeleton height="4.5rem" />
         <Skeleton height="16rem" />
-      </div>
+      </Busy>
     </Frame>
   );
 }

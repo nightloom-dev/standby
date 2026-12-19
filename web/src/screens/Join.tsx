@@ -8,7 +8,7 @@ import { capInUsdc, formatCap, formatPrice, formatUnits, formatUsdc, parseUnits 
 import { type Line, PortError, type Submitted, usePorts, type Wallet } from "../ports.ts";
 import { AddressLink, TxLink } from "../receipts/index.tsx";
 import { Link, useRouter } from "../router/index.tsx";
-import { Button, buttonClass, Card, Field, formatClock, formatDate, formatRelative, formatSpan, Select, Skeleton, StepTitle, useNow, useToast } from "../ui/index.ts";
+import { Busy, Button, buttonClass, Card, Field, formatClock, formatDate, formatRelative, formatSpan, Select, Skeleton, StepTitle, useNow, useToast } from "../ui/index.ts";
 import { ActionError, type Loaded, LoadError, useAction, useLoad } from "./load.tsx";
 import { SignedInAs, useSession, WalletStep } from "./session.tsx";
 
@@ -165,7 +165,13 @@ export function Join({ lineId, health }: { lineId: number; health: Loaded<Health
     const error = loaded.state === "error" ? loaded.error : session.state === "error" ? session.error : null;
     return (
       <Frame lineId={lineId}>
-        {error === null ? <Skeleton height="18rem" /> : <LoadError error={error} onRetry={loaded.state === "error" ? reload : retry} />}
+        {error === null ? (
+          <Busy label="Loading the line">
+            <Skeleton height="18rem" />
+          </Busy>
+        ) : (
+          <LoadError error={error} onRetry={loaded.state === "error" ? reload : retry} />
+        )}
       </Frame>
     );
   }

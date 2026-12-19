@@ -111,6 +111,13 @@ export type LineCall =
 /** `id` is the `u32` that `create_line` and `spend` return; null for the other calls. */
 export type Submitted = { txHash: string; id: number | null };
 
+/**
+ * How many ledgers the wallet signs a call's auth entries for (it passes this to the kit). A call
+ * whose answer got lost can still land until then, and never after: the web waits that long
+ * before it calls a spend lost (screens/payment.ts).
+ */
+export const SIGNATURE_LEDGERS = 120;
+
 export type Ports = {
   // Server HTTP API (server-api.md); answers are parsed with the @standby/api schemas.
   health(): Promise<Health>;
@@ -195,7 +202,11 @@ export type PortErrorCode =
   // The answer was not what the contract says.
   | "BAD_RESPONSE"
   // The port is not wired in this build.
-  | "UNAVAILABLE";
+  | "UNAVAILABLE"
+  // The web's own, in mom's payment (screens/payment.ts): a signed spend never landed before its
+  // signature expired; /api/pay/send answered CONFLICT, so the order closed after the spend.
+  | "SPEND_LOST"
+  | "ORDER_CLOSED";
 
 /** Every port rejects with this. Screens pick their text by `code`; `message` is for logs. */
 export class PortError extends Error {

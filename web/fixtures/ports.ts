@@ -38,6 +38,7 @@ function newContract(): string {
 export function createFixturePorts({ hold = false }: { hold?: boolean } = {}): Ports {
   const reply = <T>(value: () => T, delayMs = DELAY_MS): Promise<T> => (hold ? new Promise<T>(() => undefined) : answer(value, delayMs));
   const chain = createChain();
+  const started = Date.now();
   const pay = createPay(chain);
   let wallet: string | null = null;
   let home: Home | null = null;
@@ -53,7 +54,8 @@ export function createFixturePorts({ hold = false }: { hold?: boolean } = {}): P
     health: () =>
       reply(() => ({
         network: "testnet" as const,
-        latestLedger: 2_418_655,
+        // A ledger closes about every 5 s, so a wait for a ledger ends in the preview too.
+        latestLedger: 2_418_655 + Math.floor((Date.now() - started) / 5000),
         line: LINE_CONTRACT,
         quakeRegistry: REGISTRY_CONTRACT,
         settlementUsdc: "0",

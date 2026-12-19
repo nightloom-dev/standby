@@ -1,7 +1,7 @@
 // Receipts: every hash and address on screen links to stellar.expert (testnet), a spend shows
 // who paid what, and an unlock that used an event older than its line is labelled REPLAY.
 import type { PayStatusResponse } from "@standby/api";
-import { ArrowUpRight, CircleCheck, Clock, Undo2 } from "lucide-react";
+import { ArrowUpRight, CircleCheck, Clock, Hand, Undo2 } from "lucide-react";
 import { formatDelta, formatUsdc } from "../amounts/index.ts";
 import type { Spend, SpendStatus } from "../ports.ts";
 import { Chip, formatDate } from "../ui/index.ts";
@@ -74,9 +74,23 @@ const SPEND_STATUS = {
   pending: { tone: "warn", label: "Pending", Icon: Clock },
   paid: { tone: "ok", label: "Paid", Icon: CircleCheck },
   refunded: { tone: "neutral", label: "Refunded", Icon: Undo2 },
+  review: { tone: "warn", label: "Needs review", Icon: Hand },
 } as const;
 
-export function SpendStatusChip({ status }: { status: SpendStatus }) {
+/**
+ * A spend as people should read it: its on-chain status, or "review" while it is pending and the
+ * server says Gaian closed the order after our payment went out (server-api.md §4). The shares
+ * stay held then, until a person settles it with Gaian.
+ */
+export function spendState(spend: Pick<Spend, "status">, pay: PayStatusResponse | null): SpendStatus | "review" {
+  return spend.status === "pending" && pay?.outcome === "review" ? "review" : spend.status;
+}
+
+/** One line under a spend that needs review: what is held, and who acts. */
+export const REVIEW_NOTE =
+  "Gaian closed the order after our payment went out. The family's shares stay held until a person settles it with Gaian.";
+
+export function SpendStatusChip({ status }: { status: SpendStatus | "review" }) {
   const { tone, label, Icon } = SPEND_STATUS[status];
   return (
     <Chip tone={tone} icon={<Icon size={12} aria-hidden="true" />}>
@@ -109,6 +123,7 @@ export function SpendReceipt({
   names: Record<string, string>;
 }) {
   const refunded = spend.status === "refunded";
+  const state = spendState(spend, pay);
   // A payer whose share is zero gets no transfer in the spend.
   const transfers = spend.shares.filter((share) => BigInt(share.amount) > 0n).length;
   return (
@@ -117,8 +132,9 @@ export function SpendReceipt({
         <span className="receipt__amount num">
           {formatUsdc(spend.amount, 7)} <span className="stat__unit">USDC</span>
         </span>
-        <SpendStatusChip status={spend.status} />
+        <SpendStatusChip status={state} />
       </div>
+      {state === "review" ? <p className="muted">{REVIEW_NOTE}</p> : null}
       <p className="muted">
         Order <span className="mono">{spend.orderRef}</span>
         {pay === null ? null : <> · Gaian says “{pay.statusLabel}”</>}
