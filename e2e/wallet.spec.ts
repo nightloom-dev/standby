@@ -3,6 +3,7 @@
 // Needs the testnet RPC and a Channels key in the server environment, so it is not part of
 // scripts/verify: LIVE=1 npx playwright test
 import { expect, test } from "@playwright/test";
+import { addVirtualAuthenticator } from "./passkey.ts";
 
 test.skip(!process.env.LIVE, "needs live services: run with LIVE=1");
 
@@ -14,18 +15,7 @@ const WALLET_ENTRY = "/src/wallet/index.ts";
 const RPC_READS = ["getLatestLedger", "getLedgerEntries", "getTransaction", "simulateTransaction"];
 
 test("create wallet: a passkey, then a sponsored deploy through /api/send", async ({ page, baseURL }) => {
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send("WebAuthn.enable");
-  const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", {
-    options: {
-      protocol: "ctap2",
-      transport: "internal",
-      hasResidentKey: true,
-      hasUserVerification: true,
-      isUserVerified: true,
-      automaticPresenceSimulation: true,
-    },
-  });
+  const passkeys = await addVirtualAuthenticator(page);
 
   const otherHosts: string[] = [];
   const rpcMethods: string[] = [];
@@ -52,7 +42,7 @@ test("create wallet: a passkey, then a sponsored deploy through /api/send", asyn
     }
   }, WALLET_ENTRY);
   const sends = await Promise.all(sendAnswers);
-  const { credentials } = await cdp.send("WebAuthn.getCredentials", { authenticatorId });
+  const credentials = await passkeys.credentials();
   console.log("wallet e2e:", JSON.stringify({ passkeys: credentials.length, rpcMethods, sends, created, otherHosts }));
 
   await test.step("the passkey exists on the authenticator", () => {
