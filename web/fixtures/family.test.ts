@@ -68,7 +68,7 @@ test("unlock, a spend that covers an empty wallet, and its refund keep the books
   expect(() => settle(chain, id, true)).toThrow("settled");
 });
 
-test("a sandbox payout that fails after our payment went out ends in review, and nothing is settled", () => {
+test("a sandbox payout that fails after our payment went out is refunded: Standby advances it", () => {
   const chain = createChain();
   const pay = createPay(chain);
   const now = Date.now();
@@ -76,11 +76,12 @@ test("a sandbox payout that fails after our payment went out ends in review, and
   const quote = pay.payQuote({ lineId: 1, qrString: SAMPLE_QR, fiatAmount: "800" });
   const { orderId, amountStroops } = pay.payOrder({ quoteId: quote.quoteId, simulate: "fail" });
   const { txHash } = submit(chain, MOM_WALLET, { fn: "spend", lineId: 1, amount: amountStroops, orderRef: orderId }, now);
-  pay.paySend({ orderId, spendTxHash: txHash });
+  const { paymentTxHash } = pay.paySend({ orderId, spendTxHash: txHash });
   expect(pay.payStatus(orderId).outcome).toBe("pending");
-  const review = pay.payStatus(orderId);
-  expect(review).toMatchObject({ outcome: "review", status: 20, statusLabel: "failed", settleTxHash: null });
-  // The shares stay held: the spend is still pending and counts as used.
-  expect(chain.spends.at(-1)?.status).toBe("pending");
-  expect(lineState(chain, 1).line.used).toBe((BigInt(line.used) + BigInt(amountStroops)).toString());
+  const refunded = pay.payStatus(orderId);
+  expect(refunded).toMatchObject({ outcome: "refunded", status: 20, statusLabel: "failed", paymentTxHash, settleTxHash: expect.any(String) });
+  // One settle(paid = false): each share is back and the line's used amount is restored.
+  expect(chain.spends.at(-1)?.status).toBe("refunded");
+  expect(lineState(chain, 1).line.used).toBe(line.used);
+  expect(pay.payStatus(orderId)).toEqual(refunded);
 });

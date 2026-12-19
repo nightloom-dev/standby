@@ -185,8 +185,8 @@ function Quote({
       )}
       {fail ? (
         <p className="faint">
-          Sandbox: Gaian is asked to fail this payout. Whether that ends in a refund or in review is not checked live
-          yet; the family line shows which.
+          Sandbox: Gaian is asked to fail this payout after our payment reaches it. Gaian keeps that USDC, so Standby
+          advances the refund.
         </p>
       ) : null}
       {error === null ? null : <ActionError error={error} />}

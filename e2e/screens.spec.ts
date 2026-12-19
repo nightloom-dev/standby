@@ -148,28 +148,31 @@ for (const width of WIDTHS) {
       await press(page, page.getByRole("button", { name: "Done" }));
 
       // A second payment Gaian is asked to fail: in the fixture it fails after our payment went
-      // out, so the server refunds nothing and the order needs review (server-api.md §7 step 6.4).
+      // out and Gaian keeps the USDC, so the server advances the refund (Day-1 check 1c).
       await expect(title).toHaveText("Ready to pay");
       await press(page, page.getByRole("button", { name: "Pay a merchant" }));
       await type(page, page.getByLabel(/QR text/), qr);
       await type(page, page.getByLabel("Amount in PHP"), "800");
       await press(page, page.getByRole("checkbox", { name: /ask Gaian to fail this payout/ }), "Space");
       await press(page, page.getByRole("button", { name: "Get a quote" }));
-      await expect(page.getByText(/ends in a refund or in review is not checked live yet/)).toBeVisible();
+      await expect(page.getByText(/Gaian keeps that USDC, so Standby advances the refund/)).toBeVisible();
       await press(page, page.getByRole("button", { name: "Confirm with passkey" }));
-      await expect(title).toHaveText("Gaian closed the order, and it needs review", { timeout: 15_000 });
-      await expect(page.locator(".receipt")).toContainText("after our payment to it went out");
-      await expect(page.locator(".receipt").getByText("Needs review", { exact: true })).toBeVisible();
-      await expect(page.locator(".receipt")).toContainText("stay held until a person settles it with Gaian");
-      await expect(trail.getByText("Needs review", { exact: true })).toBeVisible();
-      await check(page, "mom-9-review");
+      await expect(title).toHaveText("The payout failed, and each share went back", { timeout: 15_000 });
+      await expect(page.locator(".receipt")).toContainText("Standby advanced the refund: each share is back with its payer.");
+      await expect(page.locator(".receipt").getByText("Refunded", { exact: true })).toBeVisible();
+      await expect(page.locator(".receipt")).toContainText("Returned to each payer");
+      for (const name of [/Gaian payment transaction/, /Refund transaction/]) {
+        await expect(page.locator(".receipt").getByRole("link", { name })).toHaveAttribute("href", new RegExp(`^${EXPLORER}[0-9a-f]{64}$`));
+        await expect(trail.getByRole("link", { name })).toHaveAttribute("href", new RegExp(`^${EXPLORER}[0-9a-f]{64}$`));
+      }
+      await check(page, "mom-9-refund");
       await press(page, page.getByRole("button", { name: "Done" }));
 
       await press(page, page.getByRole("link", { name: "See the family line #1" }));
       await expect(page.getByRole("heading", { level: 1 })).toContainText(/Line #1, open for 4\d h\./);
       await page.getByRole("tab", { name: /Spends/ }).click();
       await expect(page.locator(".row")).toHaveCount(4);
-      await expect(page.locator(".row").first().getByText("Needs review", { exact: true })).toBeVisible();
+      await expect(page.locator(".row").first().getByText("Refunded", { exact: true })).toBeVisible();
       await page.getByRole("tab", { name: /Unlocks/ }).click();
       await expect(page.locator(".row")).toHaveCount(2);
       await expect(page.getByText("REPLAY", { exact: true })).toHaveCount(1);

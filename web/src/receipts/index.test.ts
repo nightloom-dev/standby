@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { explorerUrl, isReplay, replayText, reviewNote, shortId, spendState } from "./index.tsx";
+import { explorerUrl, isReplay, refundNote, replayText, reviewNote, shortId, spendState } from "./index.tsx";
 
 const line = { createdMs: 1_797_400_000_000 };
 
@@ -41,4 +41,12 @@ test("review: only a pending spend, and the note says why from what the server g
   expect(reviewNote(review)).toMatch(/^Gaian closed the order after our payment to it went out\./);
   expect(reviewNote({ ...review, paymentTxHash: null })).toMatch(/no longer passes our checks/);
   expect(reviewNote({ ...review, paymentTxHash: null })).toMatch(/stay held until a person settles it with Gaian\.$/);
+});
+
+test("a refund after our payment landed says Standby advanced it; a refund before payment says nothing more", () => {
+  const advanced = { spendId: 3, paymentTxHash: "pay-tx", status: 20, statusLabel: "failed", outcome: "refunded", settleTxHash: "settle-tx" } as const;
+  expect(refundNote(advanced)).toBe("The payout failed after our payment reached Gaian. Standby advanced the refund: each share is back with its payer.");
+  expect(refundNote({ ...advanced, paymentTxHash: null })).toBeNull();
+  expect(refundNote({ ...advanced, outcome: "review", settleTxHash: null })).toBeNull();
+  expect(refundNote(null)).toBeNull();
 });
