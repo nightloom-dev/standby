@@ -168,11 +168,25 @@ for (const width of WIDTHS) {
       await check(page, "mom-9-refund");
       await press(page, page.getByRole("button", { name: "Done" }));
 
+      // A third payment, which the fixture cancels after our payment landed (REVIEW_FIAT): nothing
+      // is settled and the shares stay held, so a person decides.
+      await expect(title).toHaveText("Ready to pay");
+      await press(page, page.getByRole("button", { name: "Pay a merchant" }));
+      await type(page, page.getByLabel(/QR text/), qr);
+      await type(page, page.getByLabel("Amount in PHP"), "404");
+      await press(page, page.getByRole("button", { name: "Get a quote" }));
+      await press(page, page.getByRole("button", { name: "Confirm with passkey" }));
+      await expect(title).toHaveText("Gaian closed the order, and it needs review", { timeout: 15_000 });
+      await expect(page.locator(".receipt").getByText("Needs review", { exact: true })).toBeVisible();
+      await expect(page.locator(".receipt")).toContainText("Gaian closed the order after our payment to it went out.");
+      await check(page, "mom-10-review");
+      await press(page, page.getByRole("button", { name: "Done" }));
+
       await press(page, page.getByRole("link", { name: "See the family line #1" }));
       await expect(page.getByRole("heading", { level: 1 })).toContainText(/Line #1, open for 4\d h\./);
       await page.getByRole("tab", { name: /Spends/ }).click();
-      await expect(page.locator(".row")).toHaveCount(4);
-      await expect(page.locator(".row").first().getByText("Refunded", { exact: true })).toBeVisible();
+      await expect(page.locator(".row")).toHaveCount(5);
+      await expect(page.locator(".row").first().getByText("Needs review", { exact: true })).toBeVisible();
       await page.getByRole("tab", { name: /Unlocks/ }).click();
       await expect(page.locator(".row")).toHaveCount(2);
       await expect(page.getByText("REPLAY", { exact: true })).toHaveCount(1);
