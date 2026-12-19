@@ -1,0 +1,38 @@
+name: Watch
+
+# Every 5 minutes: asks the production server to attest new quake readings
+# (POST /api/watch/tick). GitHub often starts scheduled runs late; a tick is safe to repeat.
+# Needs the repository variable PROD_URL (the production origin) and the secret TICK_TOKEN,
+# the same value as TICK_TOKEN in the server environment.
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tick:
+    name: Tick the watchers
+    # On the job, as in deploy.yml. A tick in flight is never cancelled: the next one waits.
+    concurrency:
+      group: watch-tick
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      PROD_URL: ${{ vars.PROD_URL }}
+      TICK_TOKEN: ${{ secrets.TICK_TOKEN }}
+    steps:
+      - name: POST /api/watch/tick
+        run: |
+          if [ -z "$PROD_URL" ] || [ -z "$TICK_TOKEN" ]; then
+            echo "::notice title=Tick skipped::PROD_URL or TICK_TOKEN is not set, so nothing was called."
+            exit 0
+          fi
+          # The header goes to curl on stdin, so the token is never on a command line.
+          # The answer holds quake ids and transaction hashes only; it is printed for the log.
+          printf 'Authorization: Bearer %s\n' "$TICK_TOKEN" |
+            curl --silent --show-error --fail-with-body --max-time 120 \
+              --request POST --header @- "${PROD_URL%/}/api/watch/tick"

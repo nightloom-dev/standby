@@ -14,6 +14,8 @@
 | `pay.ts` | `GET /api/rate`, `/api/pay/*` | `rateQuerySchema` (`RateQuery`), `rateResponseSchema` (`RateResponse`), `shareSchema` (`Share`), `payQuoteRequestSchema`, `payQuoteResponseSchema`, `payOrderRequestSchema`, `payOrderResponseSchema`, `paySendRequestSchema`, `paySendResponseSchema`, `payStatusResponseSchema` (types without the suffix, first letter upper case) |
 | `send.ts` | `POST /api/send` | `sendRequestSchema` (`SendRequest`) |
 
+`TickResponse` is one field ahead of server-api.md: `failed: { quakeId, feed, message }[]`, the attestations of a tick that did not go through ([watch.md](watch.md)).
+
 `conventions.ts` holds the value formats of server-api.md §1 (stroops, Gaian decimals, transaction hashes, milliseconds, ids) and is not exported.
 
 **No schema.** `POST /api/rpc` carries JSON-RPC unchanged. The answer of `POST /api/send` is not fixed yet (server-api.md, open question 6). `POST /api/watch/tick` and `GET /api/pay/:orderId` have no request body.
