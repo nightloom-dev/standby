@@ -1,35 +1,39 @@
 // The server's only entry: handle(Request) → Response. The Vercel function and the dev
-// runner both call it. Routes so far: GET /api/health, POST /api/rpc.
+// runner both call it. Routes so far: GET /api/health, POST /api/rpc, POST /api/send.
 import { readFile } from "node:fs/promises";
 // Relative path, not the package name: the Vercel Node builder compiles each .ts file to
 // .js in place, so a package whose "exports" points at a .ts file does not load there.
 import type { Health } from "../../packages/api/src/index.ts";
+import { relaySend, type RelayDeps } from "./relay/index.ts";
 import { createRpcSend, DEFAULT_RPC_URL, proxyRpc, type RpcSend } from "./rpc-proxy/index.ts";
 
 type ContractIds = Pick<Health, "line" | "quakeRegistry">;
 
 export type Deps = {
   rpc: RpcSend;
-  /** The one origin whose POST requests are accepted (server-api.md §2). */
-  allowedOrigin: string;
+  /** ALLOWED_ORIGIN: the one origin whose POST requests are accepted (server-api.md §2). Unset accepts none. */
+  allowedOrigin: string | undefined;
   contractIds: () => Promise<ContractIds>;
+  relay: RelayDeps;
 };
 
 const DEPLOYMENTS_FILE = new URL("../../deployments/testnet.json", import.meta.url);
 
-/** Public contract ids from deployments/testnet.json; all null until the first deploy writes it. */
-async function readContractIds(): Promise<ContractIds> {
+/** The public ids the server uses from deployments/testnet.json; all null until the first deploy writes it. */
+async function readDeployment(): Promise<ContractIds & { accountWasmHash: string | null }> {
   let ids: Record<string, unknown> = {};
   try {
     ids = JSON.parse(await readFile(DEPLOYMENTS_FILE, "utf8"));
   } catch (cause) {
     if ((cause as NodeJS.ErrnoException).code !== "ENOENT") throw cause;
   }
-  const id = (key: string): string | null => {
-    const value = ids[key];
-    return typeof value === "string" ? value : null;
+  const id = (value: unknown): string | null => (typeof value === "string" ? value : null);
+  const smartAccount = ids.smartAccount as { accountWasmHash?: unknown } | undefined;
+  return {
+    line: id(ids.line),
+    quakeRegistry: id(ids.quakeRegistry),
+    accountWasmHash: id(smartAccount?.accountWasmHash),
   };
-  return { line: id("line"), quakeRegistry: id("quakeRegistry") };
 }
 
 function errorResponse(status: number, code: string, message: string): Response {
@@ -62,12 +66,18 @@ async function health(deps: Deps): Promise<Response> {
   return Response.json(body);
 }
 
+async function send(request: Request, deps: Deps): Promise<Response> {
+  const result = await relaySend(await request.text(), deps.relay);
+  return result.ok ? Response.json(result.answer) : errorResponse(result.status, result.code, result.message);
+}
+
 type Route = { method: string; run: (request: Request) => Promise<Response> };
 
 export function createHandler(deps: Deps): (request: Request) => Promise<Response> {
   const routes: Record<string, Route> = {
     "/api/health": { method: "GET", run: () => health(deps) },
     "/api/rpc": { method: "POST", run: (request) => proxyRpc(request, deps.rpc) },
+    "/api/send": { method: "POST", run: (request) => send(request, deps) },
   };
   return async (request) => {
     const { pathname } = new URL(request.url);
@@ -91,7 +101,15 @@ export function createHandler(deps: Deps): (request: Request) => Promise<Respons
 
 export const handle: (request: Request) => Promise<Response> = createHandler({
   rpc: createRpcSend(process.env.STELLAR_RPC_URL || DEFAULT_RPC_URL),
-  // Unset means local dev (the Vite origin); production sets it, or every POST is refused.
-  allowedOrigin: process.env.ALLOWED_ORIGIN || "http://localhost:5173",
-  contractIds: readContractIds,
+  // Unset in production means every POST is refused; the dev runner sets the Vite origin.
+  allowedOrigin: process.env.ALLOWED_ORIGIN || undefined,
+  contractIds: async () => {
+    const { line, quakeRegistry } = await readDeployment();
+    return { line, quakeRegistry };
+  },
+  relay: {
+    allowList: readDeployment,
+    apiKey: process.env.CHANNELS_API_KEY,
+    fetch: (input, init) => fetch(input, init),
+  },
 });

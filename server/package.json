@@ -6,6 +6,7 @@
     "dev": "node --experimental-strip-types dev.ts"
   },
   "dependencies": {
+    "@stellar/stellar-sdk": "17.5.0",
     "zod": "^4.6.7"
   }
 }

@@ -1,8 +1,11 @@
 // Local dev runner: serves handle() on 127.0.0.1:8787. Vite proxies /api here.
 import { createServer } from "node:http";
-import { handle } from "./src/index.ts";
 
 const PORT = 8787;
+
+// Locally the only caller is the Vite dev origin. Set before the handler reads its environment.
+process.env.ALLOWED_ORIGIN ??= "http://localhost:5173";
+const { handle } = await import("./src/index.ts");
 
 createServer(async (req, res) => {
   try {
