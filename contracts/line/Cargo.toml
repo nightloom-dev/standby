@@ -1,0 +1,16 @@
+[package]
+name = "line"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Payout line: pooled quorum unlock and spend"
+
+[lib]
+crate-type = ["lib", "cdylib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
