@@ -6,6 +6,7 @@ import re
 import subprocess
 import time
 import tomllib
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -20,6 +21,7 @@ PROFILE_DEFAULTS = {
     "verify_lock": False,  # true: verify runs one at a time on this machine (timing tests flaky under load)
     "wake_interval": 20,
     "notify_url": "",  # ntfy-style URL: P0 messages and to:human are pushed to phones
+    "board_url": "http://longhaul-vps",  # the board: the lead and the dispatcher report what runs (POST /live); "" = off
     "verify": "",  # "ci" | "local"; empty = the project's [process] verify
     "review_risk": True,  # small diff without contracts/ADR/protected paths → models.reviewer_small
     "review_small_lines": 150,
@@ -119,6 +121,27 @@ def bd_json(profile, *args, timeout=30):
         return json.loads(out[start:]), None
     except json.JSONDecodeError as e:
         return None, f"bd: bad json ({e})"
+
+
+def project_db():
+    """The project's Dolt database (.beads/metadata.json); "" if bd is not set up here."""
+    try:
+        return json.loads((ROOT / ".beads" / "metadata.json").read_text()).get("dolt_database") or ""
+    except (OSError, ValueError):
+        return ""
+
+
+def board_post(profile, report):
+    """A live report to the board (the dispatcher's agents, the lead): best effort, 5 s, never raises."""
+    url, db = (profile.get("board_url") or "").rstrip("/"), project_db()
+    if not url or not db or not profile.get("machine"):
+        return
+    body = json.dumps(dict(report, project=db, machine=profile["machine"])).encode()
+    try:
+        urllib.request.urlopen(urllib.request.Request(url + "/live", body, {"Content-Type": "application/json"}),
+                               timeout=5).close()
+    except (OSError, ValueError):
+        pass
 
 
 def common_dir():

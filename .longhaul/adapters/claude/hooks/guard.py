@@ -20,6 +20,12 @@ if os.environ.get("LONGHAUL_HOOK_LOG"):
         f.write(json.dumps(data, ensure_ascii=False) + "\n")
 inp = data.get("tool_input") or {}
 role = data.get("agent_type") or ""
+if not role and not os.environ.get("LONGHAUL_ROLE"):  # the lead acts: the board shows how long ago (wake.mjs)
+    try:
+        (ROOT / ".longhaul" / "tmp").mkdir(parents=True, exist_ok=True)
+        (ROOT / ".longhaul" / "tmp" / "lead.active").touch()
+    except OSError:
+        pass
 
 
 def deny(msg):
