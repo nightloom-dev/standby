@@ -96,8 +96,8 @@ export async function loadFeeds(doFetch: typeof fetch, nowMs: number): Promise<F
   // event at the edge of the window.
   const start = new Date(nowMs - WINDOW_DAYS * DAY_MS - AGREE_TIME_MS).toISOString().slice(0, 19);
   const [usgs, emsc] = await Promise.allSettled([
-    loadFeed(doFetch, USGS_URL, fromUsgs),
-    loadFeed(doFetch, `${EMSC_URL}&start=${start}`, fromEmsc),
+    loadFeed(doFetch, USGS_URL, (json) => fromUsgs(json, nowMs)),
+    loadFeed(doFetch, `${EMSC_URL}&start=${start}`, (json) => fromEmsc(json, nowMs)),
   ]);
   if (usgs.status === "rejected") throw new UpstreamError(`USGS feed failed: ${reason(usgs.reason)}`);
   if (emsc.status === "rejected") console.warn(`EMSC feed failed: ${reason(emsc.reason)}`);
@@ -109,10 +109,11 @@ export type Sighting = { usgs: Reading; emsc: Reading | undefined };
 
 /** The USGS events of the last `days` days in feed order (newest first), each with its EMSC match. */
 export function sightings(feeds: Feeds, nowMs: number, days: number): Sighting[] {
-  const candidates = feeds.emsc?.readings ?? [];
+  // Match over the whole feed first, so a reading pairs with the same event whatever `days` is.
+  const matches = matchEmsc(feeds.usgs.readings, feeds.emsc?.readings ?? []);
   return feeds.usgs.readings
-    .filter((usgs) => usgs.time_ms >= nowMs - days * DAY_MS)
-    .map((usgs) => ({ usgs, emsc: matchEmsc(usgs, candidates) }));
+    .map((usgs, index) => ({ usgs, emsc: matches[index] }))
+    .filter(({ usgs }) => usgs.time_ms >= nowMs - days * DAY_MS);
 }
 
 /** `quakeChain.status`, with a failure turned into an UpstreamError. */

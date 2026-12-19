@@ -8,7 +8,7 @@ import { z } from "zod";
 // .js in place, so a package whose "exports" points at a .ts file does not load there.
 import { feedQuerySchema, type ErrorCode, type Health } from "../../packages/api/src/index.ts";
 import { createFeed } from "./feed/index.ts";
-import { relaySend, type RelayDeps } from "./relay/index.ts";
+import { relaySend, type RelayDeps, type SendAllowList } from "./relay/index.ts";
 import { createRpcSend, DEFAULT_RPC_URL, proxyRpc, type RpcSend } from "./rpc-proxy/index.ts";
 import { tick, UpstreamError, type WatchDeps } from "./watch/index.ts";
 
@@ -27,19 +27,20 @@ export type Deps = WatchDeps & {
 const DEPLOYMENTS_FILE = new URL("../../deployments/testnet.json", import.meta.url);
 
 /** The public ids the server uses from deployments/testnet.json; all null until the first deploy writes it. */
-async function readDeployment(): Promise<ContractIds & { accountWasmHash: string | null }> {
+export async function readDeployment(file: URL = DEPLOYMENTS_FILE): Promise<ContractIds & SendAllowList> {
   let ids: Record<string, unknown> = {};
   try {
-    ids = JSON.parse(await readFile(DEPLOYMENTS_FILE, "utf8"));
+    ids = JSON.parse(await readFile(file, "utf8"));
   } catch (cause) {
     if ((cause as NodeJS.ErrnoException).code !== "ENOENT") throw cause;
   }
   const id = (value: unknown): string | null => (typeof value === "string" ? value : null);
-  const smartAccount = ids.smartAccount as { accountWasmHash?: unknown } | undefined;
+  const smartAccount = ids.smartAccount as { accountWasmHash?: unknown; webauthnVerifier?: unknown } | undefined;
   return {
     line: id(ids.line),
     quakeRegistry: id(ids.quakeRegistry),
     accountWasmHash: id(smartAccount?.accountWasmHash),
+    webauthnVerifier: id(smartAccount?.webauthnVerifier),
   };
 }
 

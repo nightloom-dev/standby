@@ -5,7 +5,8 @@
   "outputDirectory": "web/dist",
   "functions": {
     "api/*.ts": {
-      "includeFiles": "deployments/**"
+      "includeFiles": "deployments/**",
+      "maxDuration": 60
     }
   },
   "rewrites": [{ "source": "/api/(.*)", "destination": "/api/[...route]" }]
