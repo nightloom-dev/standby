@@ -8,7 +8,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 set -a; . ./.env; set +a
-export STELLAR_NETWORK=testnet STELLAR_ACCOUNT="$DEPLOY_SECRET"
+# .env sets STELLAR_RPC_URL, which the CLI reads too: it then wants the passphrase as well
+export STELLAR_NETWORK=testnet STELLAR_NETWORK_PASSPHRASE="Test SDF Network ; September 2015" STELLAR_ACCOUNT="$DEPLOY_SECRET"
 
 pub() { node -e 'console.log(require("@stellar/stellar-sdk").Keypair.fromSecret(process.env[process.argv[1]]).publicKey())' "$1"; }
 ADMIN=$(pub DEPLOY_SECRET) SETTLEMENT=$(pub SETTLEMENT_SECRET) USGS=$(pub WATCHER_USGS_SECRET) EMSC=$(pub WATCHER_EMSC_SECRET)
