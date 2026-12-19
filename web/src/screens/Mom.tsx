@@ -12,8 +12,9 @@ import { LoadError, useLoad } from "./load.tsx";
 import { spendable } from "./line-data.ts";
 import { hex, loadMom, type MomData } from "./mom-data.ts";
 import { inFiat, OpenCard, StandbyCard, UnlockCard } from "./MomLine.tsx";
-import { MomPay } from "./MomPay.tsx";
+import { MomPay, PayTrail } from "./MomPay.tsx";
 import { HomeStep, LinkHome, markersOf, NoLine } from "./MomSetup.tsx";
+import type { Payment } from "./payment.ts";
 import { SignedInAs, useSession, WalletStep } from "./session.tsx";
 import "./mom.css";
 
@@ -39,7 +40,7 @@ const WELCOME = (
 
 function Waiting() {
   return (
-    <div className="duo" aria-busy="true" aria-label="Loading">
+    <div className="duo" role="status" aria-busy="true" aria-label="Loading">
       <Skeleton height="16rem" />
       <Skeleton height="16rem" />
     </div>
@@ -51,6 +52,7 @@ function Ready({ mom, wallet, reload }: { mom: MomData & { line: NonNullable<Mom
   const now = useNow();
   const { href } = useRouter();
   const [paying, setPaying] = useState(false);
+  const [trail, setTrail] = useState<Payment | null>(null);
   const data = mom.line;
   const { line } = data;
   const open = line.openUntil * 1000 > now;
@@ -105,12 +107,13 @@ function Ready({ mom, wallet, reload }: { mom: MomData & { line: NonNullable<Mom
         <div className="mom__main">
           {paying ? (
             <MomPay
-              lineId={line.lineId}
+              data={data}
               rate={mom.rate}
-              names={data.names}
-              onDone={(changed) => {
+              onTrail={setTrail}
+              onMoved={reload}
+              onDone={() => {
                 setPaying(false);
-                if (changed) reload();
+                setTrail(null);
               }}
             />
           ) : open ? (
@@ -122,7 +125,11 @@ function Ready({ mom, wallet, reload }: { mom: MomData & { line: NonNullable<Mom
           )}
         </div>
         <aside className="mom__side" aria-label="Home and nearby quakes">
-          {paying ? null : (
+          {paying ? (
+            trail === null ? null : (
+              <PayTrail payment={trail} />
+            )
+          ) : (
             <QuakeMap
               quakes={markers}
               selectedId={mom.candidate?.feed.quakeId ?? null}

@@ -196,7 +196,7 @@ function Body({ lineId, data }: { lineId: number; data: LineData }) {
 function Loading({ lineId }: { lineId: number }) {
   return (
     <Frame lineId={lineId} tail="reading the chain…">
-      <div aria-busy="true" aria-label="Loading the line" className="line__wait">
+      <div role="status" aria-busy="true" aria-label="Loading the line" className="line__wait">
         <Skeleton height="11rem" />
         <Skeleton height="4.5rem" />
         <Skeleton height="16rem" />

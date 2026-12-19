@@ -56,8 +56,9 @@ test("an error envelope keeps its code, contract error names included", async ()
   );
 });
 
-test("a failure without a known envelope is BAD_RESPONSE", () => {
-  expect(errorFromResponse(500, undefined).code).toBe("BAD_RESPONSE");
+test("a failure without a known envelope is UPSTREAM from a 5xx, BAD_RESPONSE otherwise", () => {
+  expect(errorFromResponse(500, undefined).code).toBe("UPSTREAM");
+  expect(errorFromResponse(504, "<html>Gateway Timeout</html>").code).toBe("UPSTREAM");
   expect(errorFromResponse(418, { error: { code: "TEAPOT", message: "?" } }).code).toBe("BAD_RESPONSE");
 });
 

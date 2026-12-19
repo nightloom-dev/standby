@@ -18,6 +18,7 @@ createRoot(root).render(
         A merchant QR to paste on /mom: <code>{SAMPLE_QR}</code>
       </p>
     </div>
-    <App ports={createFixturePorts()} base="/preview" />
+    {/* `?hold` keeps every read waiting, for the e2e check of the loading states. */}
+    <App ports={createFixturePorts({ hold: new URLSearchParams(window.location.search).has("hold") })} base="/preview" />
   </StrictMode>,
 );

@@ -85,7 +85,8 @@ export function SpendStatusChip({ status }: { status: SpendStatus }) {
   );
 }
 
-function ReceiptRow({ label, hash }: { label: string; hash: string | null | undefined }) {
+/** One transaction of a receipt: its role, then its link, or "not yet". Lives in a `dl`. */
+export function ReceiptRow({ label, hash }: { label: string; hash: string | null | undefined }) {
   return (
     <div className="receipt__row">
       <dt>{label}</dt>
@@ -108,11 +109,13 @@ export function SpendReceipt({
   names: Record<string, string>;
 }) {
   const refunded = spend.status === "refunded";
+  // A payer whose share is zero gets no transfer in the spend.
+  const transfers = spend.shares.filter((share) => BigInt(share.amount) > 0n).length;
   return (
     <div className="receipt">
       <div className="receipt__total">
         <span className="receipt__amount num">
-          {formatUsdc(spend.amount)} <span className="stat__unit">USDC</span>
+          {formatUsdc(spend.amount, 7)} <span className="stat__unit">USDC</span>
         </span>
         <SpendStatusChip status={spend.status} />
       </div>
@@ -144,7 +147,7 @@ export function SpendReceipt({
       </table>
 
       <dl className="receipt__rows">
-        <ReceiptRow label={`Spend transaction, ${spend.shares.length} transfers`} hash={spend.txHash} />
+        <ReceiptRow label={`Spend transaction, ${transfers} ${transfers === 1 ? "transfer" : "transfers"}`} hash={spend.txHash} />
         <ReceiptRow label="Gaian payment transaction" hash={pay?.paymentTxHash} />
         <ReceiptRow label={refunded ? "Refund transaction" : "Settle transaction"} hash={pay?.settleTxHash} />
       </dl>

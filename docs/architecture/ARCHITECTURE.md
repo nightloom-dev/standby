@@ -28,11 +28,18 @@ server/                        TS B  one entry src/index.ts: handle(Request) →
   src/demo/                    TS B  POST /api/demo/family (stretch): server-signed demo payers join a judge's replay line
 api/[...route].ts              TS B  Vercel function: calls server handle(), nothing else
 web/                           TS B  Vite + React
+  src/ports.ts                       the seam: every server, chain, wallet, prover and device call, in React context
   src/screens/                       Feed, LineView, Mom, Join, NewLine
   src/wallet/                        smart-account-kit: create/connect, signAndSubmit via /api/send
-  src/map/                           MapLibre + OpenFreeMap dark: quakes, mom's zone (mom's screen only), replay picker
+  src/map/                           MapLibre + OpenFreeMap dark: quakes, mom's zone (mom's screen only, zone-level zoom), replay picker
   src/scan/                          QR input: BarcodeDetector camera, paste fallback
   src/receipts/                      tx receipts, stellar.expert links, REPLAY label
+  src/http/                          the server half of the ports: fetch /api/*, parse with packages/api, errors → PortError
+  src/amounts/                       BigInt fixed point: stroops, caps, Reflector prices, fiat at a Gaian rate
+  src/router/                        History API routes, the query string as screen state
+  src/ui/                            tokens, base styles, controls, cards, trace, dialog, toasts
+  fixtures/                          stateful fake chain, Gaian sandbox, prover, wallet, home store: tests and the preview only
+  preview.html                       dev-only entry at /preview/*: the app on fixtures, never in the build
 scripts/                       A+B   verify, seed (friendbot, DEX XLM→USDC, demo payers), deploy-contracts, bindings, scan-bundle
                                      invariants (grep checks of SPEC §8); Longhaul: hydrate, land, dispatch, bd, lhlib.py
 .longhaul/, AGENTS.md, OWNERS        Longhaul: roles, verify steps (verify.toml), agent rules, module owners
@@ -55,7 +62,7 @@ packages/*, share-split, zone-check, quake-registry ► nothing in the repo
 - **Arrows point one way.** The pure core sits in the centre: `share-split`, `zone-check`, `server/src/quake`. Adapters (watchers, Gaian, RPC, relay, wallet, map, scan) and UI (screens, receipts) are at the edges. Nothing imports `web/`. `server/` and `web/` meet only through `packages/*`.
 - **One entry per module:** `src/index.ts`, or `lib.rs` for crates. Other modules import only that entry. Each module's API is in `docs/modules/<module>.md`.
 - **No `utils/`, `helpers/`, `common/` or `shared/`.** Code that two modules need belongs to the module that owns the idea, or to a `packages/*` contract. No file longer than ~300 lines.
-- **Secrets live only in server env.** The web bundle gets public ids from `deployments/testnet.json` and has no `VITE_*` secrets. Fixtures live in `**/fixtures/`, imported by tests only.
+- **Secrets live only in server env.** The web bundle gets public ids from `deployments/testnet.json` and has no `VITE_*` secrets. Fixtures live in `**/fixtures/`, imported by tests and the web's dev-only preview entry only.
 - **Checked by machine:** dependency-cruiser rules (the arrows, no-fixtures-in-prod), the Cargo workspace dependency list, file-size and secret scans, all in `scripts/verify` (CI runs the same script).
 
 ## Runtime

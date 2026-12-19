@@ -24,11 +24,14 @@ export type HttpPorts = Pick<
   "health" | "feed" | "rate" | "payQuote" | "payOrder" | "paySend" | "payStatus"
 >;
 
-/** The PortError for a response that is not 2xx: the envelope's code, or BAD_RESPONSE without one. */
+/**
+ * The PortError for a response that is not 2xx: the envelope's code; without one, UPSTREAM for a
+ * 5xx (a proxy or the platform failed before our handler answered) and BAD_RESPONSE otherwise.
+ */
 export function errorFromResponse(status: number, body: unknown): PortError {
   const envelope = apiErrorSchema.safeParse(body);
   if (envelope.success) return new PortError(envelope.data.error.code, envelope.data.error.message);
-  return new PortError("BAD_RESPONSE", `The server answered ${status} without an error envelope`);
+  return new PortError(status >= 500 ? "UPSTREAM" : "BAD_RESPONSE", `The server answered ${status} without an error envelope`);
 }
 
 async function request<T>(

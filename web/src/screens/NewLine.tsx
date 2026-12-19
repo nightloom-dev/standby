@@ -3,7 +3,7 @@
 import { ArrowRight, Copy, Fingerprint, Plus } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { parseUnits } from "../amounts/index.ts";
-import { type Rule, type Submitted, usePorts } from "../ports.ts";
+import { PortError, type Rule, usePorts } from "../ports.ts";
 import { TxLink } from "../receipts/index.tsx";
 import { Link, useRouter } from "../router/index.tsx";
 import { Button, buttonClass, Card, Checkbox, Field, Skeleton, StepTitle, useToast } from "../ui/index.ts";
@@ -15,11 +15,13 @@ const DAY_S = 86_400;
 const MAX_AGE_S = 7 * DAY_S;
 const ADDRESS = /^[CG][A-Z2-7]{55}$/;
 
+type Created = { txHash: string; lineId: number };
+
 /** A whole number in a range, or null. */
 const whole = (text: string, min: number, max: number): number | null =>
   /^\d{1,6}$/.test(text) && Number(text) >= min && Number(text) <= max ? Number(text) : null;
 
-function CreateForm({ onCreated }: { onCreated: (done: Submitted) => void }) {
+function CreateForm({ onCreated }: { onCreated: (created: Created) => void }) {
   const ports = usePorts();
   const { query } = useRouter();
   const { busy, error, run } = useAction();
@@ -56,7 +58,12 @@ function CreateForm({ onCreated }: { onCreated: (done: Submitted) => void }) {
       sinceMs: replay ? nowMs - MAX_AGE_S * 1000 : nowMs,
       maxAgeSecs: MAX_AGE_S,
     };
-    run(async () => onCreated(await ports.wallet.signAndSubmit({ fn: "create_line", recipient, rule, limit: (limitUnits * 100_000n).toString() })));
+    run(async () => {
+      const done = await ports.wallet.signAndSubmit({ fn: "create_line", recipient, rule, limit: (limitUnits * 100_000n).toString() });
+      // Without the id create_line returns there is no join link to send.
+      if (done.id === null) throw new PortError("BAD_RESPONSE", `create_line in ${done.txHash} returned no line id`);
+      onCreated({ txHash: done.txHash, lineId: done.id });
+    });
   };
   const shown = (message: string | null) => (tried ? message : null);
 
@@ -103,10 +110,10 @@ function CreateForm({ onCreated }: { onCreated: (done: Submitted) => void }) {
   );
 }
 
-function Created({ done }: { done: Submitted }) {
+function CreatedCard({ done }: { done: Created }) {
   const { href } = useRouter();
   const toast = useToast();
-  const lineId = done.id ?? 0;
+  const { lineId } = done;
   const link = new URL(href({ name: "join", lineId }), window.location.origin).href;
   const copy = (): void => {
     navigator.clipboard.writeText(link).then(
@@ -143,7 +150,7 @@ function Created({ done }: { done: Submitted }) {
 
 export function NewLine() {
   const { session, signIn, retry } = useSession();
-  const [done, setDone] = useState<Submitted | null>(null);
+  const [done, setDone] = useState<Created | null>(null);
   let body;
   if (session.state === "loading") body = <Skeleton height="18rem" />;
   else if (session.state === "error") body = <LoadError error={session.error} onRetry={retry} />;
@@ -164,7 +171,7 @@ export function NewLine() {
         <SignedInAs wallet={session.data} />
       </Card>
     );
-  } else body = <Created done={done} />;
+  } else body = <CreatedCard done={done} />;
 
   return (
     <div className="screen">

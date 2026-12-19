@@ -4,6 +4,7 @@ import {
   fiatOf,
   formatCap,
   formatDelta,
+  formatFiat,
   formatPercent,
   formatPrice,
   formatUnits,
@@ -50,6 +51,15 @@ test("a cap is written in its own currency", () => {
   expect(formatCap({ currency: "CAD", amount: "1500000000" })).toBe("CA$150.00");
   expect(formatCap({ currency: "XAU", amount: "120000000" })).toBe("12.00 XAU");
   expect(formatCap({ currency: "not a ticker", amount: "10000000" })).toBe("1.00 not a ticker");
+});
+
+test("a server decimal is written at its own precision, however many digits it has", () => {
+  expect(formatFiat("1500", "PHP")).toBe("₱1,500.00");
+  expect(formatFiat("58.42", "PHP")).toBe("₱58.42");
+  // More than 7 decimals used to fall through parseUnits and show as zero.
+  expect(formatFiat("58.123456789", "PHP")).toBe("₱58.12");
+  expect(formatFiat("0.005", "PHP")).toBe("₱0.01");
+  expect(formatFiat("12,5", "PHP")).toBe("12,5 PHP");
 });
 
 test("a cap converts by the contract's formula, rounded down (line.md §4)", () => {

@@ -69,7 +69,7 @@ function LineDoor() {
           prefix="#"
           inputMode="numeric"
           autoComplete="off"
-          placeholder="1"
+          placeholder="e.g. 2"
           value={text}
           onChange={(event) => setText(event.target.value.trim())}
           error={error}

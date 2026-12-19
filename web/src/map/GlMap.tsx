@@ -16,6 +16,8 @@ const STYLE_URL = "https://tiles.openfreemap.org/styles/dark";
 // The west Pacific rim, where the demo corridor is; closer in when mom picks her home there.
 const START = { center: [132, 14] as [number, number], zoom: 1.9 };
 const PICK_START = { center: [122.5, 11.5] as [number, number], zoom: 4.2 };
+/** About 300 m a pixel: a home zone of tens of kilometres reads well, a street does not. */
+const HOME_MAX_ZOOM = 8;
 const KM_PER_DEGREE = 111.32;
 
 // MapLibre finds its worker next to its own file, which a bundler moves; this is the bundled copy.
@@ -103,7 +105,11 @@ export default function GlMap({ quakes, selectedId, onSelect, zone, onPick }: Qu
   select.current = onSelect;
   const pick = useRef(onPick);
   pick.current = onPick;
-  const start = useRef(zone ? { center: [zone.lon, zone.lat] as [number, number], zoom: 6 } : onPick ? PICK_START : START);
+  // A map that shows or takes mom's home stops at zone level: closer tiles would tell the tile
+  // server which streets she looks at.
+  const start = useRef(
+    zone ? { center: [zone.lon, zone.lat] as [number, number], zoom: 6, maxZoom: HOME_MAX_ZOOM } : onPick ? { ...PICK_START, maxZoom: HOME_MAX_ZOOM } : START,
+  );
 
   useEffect(() => {
     if (!container.current) return;

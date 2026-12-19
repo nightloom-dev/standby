@@ -55,11 +55,25 @@ function currencySymbol(currency: string): string | null {
   }
 }
 
+function withSymbol(amount: string, currency: string): string {
+  const symbol = currencySymbol(currency);
+  return symbol === null ? `${amount} ${currency}` : `${symbol}${amount}`;
+}
+
 /** A cap in its own currency: "€120.00", "CA$150.00", or "12.00 XAU" for a ticker without a symbol. */
 export function formatCap(cap: Cap): string {
-  const amount = formatUnits(cap.amount, AMOUNT_DECIMALS);
-  const symbol = currencySymbol(cap.currency);
-  return symbol === null ? `${amount} ${cap.currency}` : `${symbol}${amount}`;
+  return withSymbol(formatUnits(cap.amount, AMOUNT_DECIMALS), cap.currency);
+}
+
+/**
+ * A decimal string as the server sends it ("1500", "58.42", "58.123456789"), in its currency with
+ * two decimals. Read at its own precision, so no digit count is too many. Not a decimal: shown as is.
+ */
+export function formatFiat(decimal: string, currency: string): string {
+  const match = /^(\d+)(?:\.(\d+))?$/.exec(decimal);
+  if (!match) return `${decimal} ${currency}`;
+  const fraction = (match[2] ?? "").padEnd(2, "0");
+  return withSymbol(formatUnits(`${match[1]}${fraction}`, fraction.length), currency);
 }
 
 /**

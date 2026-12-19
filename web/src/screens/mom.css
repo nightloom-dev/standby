@@ -138,3 +138,8 @@
 .step > .receipt {
   width: 100%;
 }
+
+.trail {
+  display: grid;
+  gap: var(--space-3);
+}

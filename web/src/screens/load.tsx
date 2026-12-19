@@ -118,8 +118,14 @@ const TEXT: Partial<Record<PortErrorCode, { title: string; body: string }>> = {
     body: "Link this phone's home to the line, then try again.",
   },
   PROVER_FAILED: { title: "The proof could not be made", body: "The prover stopped on this device. Try again." },
-  SPEND_MISMATCH: { title: "The server could not find the spend", body: "The payment was not sent. The spend will be refunded." },
-  XDR_MISMATCH: { title: "Gaian's payment did not check out", body: "Nothing was signed. The spend will be refunded." },
+  SPEND_MISMATCH: {
+    title: "The server could not find the spend",
+    body: "The payment was not sent. We will refund it once the payment service confirms; keep this receipt.",
+  },
+  XDR_MISMATCH: {
+    title: "Gaian's payment did not check out",
+    body: "The server did not sign it, so nothing reached the merchant. We will refund it once the payment service confirms; keep this receipt.",
+  },
   CONFLICT: { title: "Gaian has this order already", body: "Get a new quote and try again." },
 };
 
