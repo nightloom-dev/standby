@@ -1,0 +1,90 @@
+#!/usr/bin/env node
+// N7: seed testnet for the demo. Keys come from .env and are never printed.
+//   scripts/seed                        USDC trustlines; test USDC bought on the DEX for the three demo payers
+//                                       (DEMO_PAYER_SECRETS) and a float on settlement (Day-1 1c: refunds after a
+//                                       failed payout are advanced from it). Idempotent: tops up only what is missing.
+//   scripts/seed --recipient <G…|C…>    the same, then a replay line for that recipient (since = now − 7 d)
+//                                       that the three payers join with caps in EUR, CAD, GBP (e2e/ac-13.spec.ts).
+// Contract ids: deployments/testnet.json (scripts/deploy-contracts).
+import { readFileSync } from "node:fs";
+import { Asset, BASE_FEE, Horizon, Keypair, Networks, Operation, TransactionBuilder, contract, rpc } from "@stellar/stellar-sdk";
+
+process.chdir(new URL("..", import.meta.url).pathname);
+process.loadEnvFile(".env");
+const NET = Networks.TESTNET;
+const RPC = process.env.STELLAR_RPC_URL || "https://soroban-testnet.stellar.org";
+const horizon = new Horizon.Server("https://horizon-testnet.stellar.org");
+const USDC = new Asset("USDC", "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"); // Circle testnet (SPEC appendix A)
+const PAYER_USDC = 30; // each payer's balance and allowance
+const FLOAT_USDC = 25; // settlement float, at least 20
+const payers = (process.env.DEMO_PAYER_SECRETS ?? "").split(",").filter(Boolean).map((s) => Keypair.fromSecret(s));
+const settlement = Keypair.fromSecret(process.env.SETTLEMENT_SECRET ?? "");
+if (payers.length !== 3) throw new Error("DEMO_PAYER_SECRETS must hold three secret seeds");
+const at = process.argv.indexOf("--recipient");
+const recipient = at > 0 ? process.argv[at + 1] : undefined;
+if (at > 0 && !/^[CG][A-Z2-7]{55}$/.test(recipient ?? "")) throw new Error("--recipient needs a G… or C… address");
+
+const usdcBalance = (account) =>
+  Number(account.balances.find((b) => b.asset_code === USDC.code && b.asset_issuer === USDC.issuer)?.balance ?? NaN);
+
+/** Trustline if missing, then buy USDC with XLM on the DEX up to `target`. */
+async function fund(kp, target) {
+  let account = await horizon.loadAccount(kp.publicKey());
+  const ops = [];
+  let have = usdcBalance(account);
+  if (Number.isNaN(have)) { ops.push(Operation.changeTrust({ asset: USDC })); have = 0; }
+  if (have < target) {
+    ops.push(Operation.pathPaymentStrictReceive({
+      sendAsset: Asset.native(), sendMax: "1000", destination: kp.publicKey(),
+      destAsset: USDC, destAmount: (target - have).toFixed(7), path: [],
+    }));
+  }
+  if (ops.length === 0) return console.log(`${kp.publicKey()} has ${have} USDC`);
+  const builder = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: NET }).setTimeout(60);
+  ops.forEach((op) => builder.addOperation(op));
+  const tx = builder.build();
+  tx.sign(kp);
+  const { hash } = await horizon.submitTransaction(tx);
+  console.log(`${kp.publicKey()} → ${target} USDC: https://stellar.expert/explorer/testnet/tx/${hash}`);
+}
+
+const client = (kp) =>
+  contract.Client.from({ contractId: JSON.parse(readFileSync("deployments/testnet.json", "utf8")).line, networkPassphrase: NET, rpcUrl: RPC, publicKey: kp.publicKey(), ...contract.basicNodeSigner(kp, NET) });
+
+/** Simulates, signs with the payer's own key and sends; returns the result and the tx link. */
+async function call(kp, fn, args) {
+  const sent = await (await (await client(kp))[fn](args)).signAndSend();
+  const hash = sent.sendTransactionResponse?.hash;
+  const result = sent.result;
+  if (result && typeof result.isErr === "function" && result.isErr()) throw new Error(`${fn}: ${JSON.stringify(result.unwrapErr())}`);
+  console.log(`${fn}: https://stellar.expert/explorer/testnet/tx/${hash}`);
+  return result && typeof result.unwrap === "function" ? result.unwrap() : result;
+}
+
+for (const p of payers) await fund(p, PAYER_USDC);
+await fund(settlement, FLOAT_USDC);
+
+if (recipient) {
+  const DAY = 86_400;
+  const owner = payers[0];
+  const lineId = await call(owner, "create_line", {
+    owner: owner.publicKey(), recipient,
+    // NewLine defaults (web/src/screens/NewLine.tsx); replay: counts quakes of the last 7 days (AC-07)
+    rule: { min_mag_x10: 45, radius_km: 100, open_secs: BigInt(2 * DAY), since_ms: BigInt(Date.now() - 7 * DAY * 1000), max_age_secs: BigInt(7 * DAY) },
+    limit: BigInt(2 * PAYER_USDC) * 10_000_000n,
+  });
+  const { sequence } = await new rpc.Server(RPC).getLatestLedger();
+  const family = [
+    { weight_bps: 5000, cap: { currency: "EUR", amount: 100n * 10_000_000n } },
+    { weight_bps: 3000, cap: { currency: "CAD", amount: 150n * 10_000_000n } },
+    { weight_bps: 2000, cap: { currency: "GBP", amount: 80n * 10_000_000n } },
+  ];
+  for (const [i, p] of payers.entries()) {
+    await call(p, "join", {
+      line_id: lineId, payer: p.publicKey(), ...family[i],
+      allowance: BigInt(PAYER_USDC) * 10_000_000n,
+      live_until_ledger: sequence + 500_000, // ≈ 29 days; the SAC refuses past the network's max entry TTL
+    });
+  }
+  console.log(`line #${lineId} for ${recipient}`);
+}
