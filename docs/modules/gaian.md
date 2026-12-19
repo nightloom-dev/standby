@@ -30,7 +30,7 @@ Also exported: `GaianError`, `ORDER_STATUS`, `isTerminal`, and the types `Gaian`
 | `quote({ qrString, amount, country?, userId, fromAddress, network? })` | `POST /api/v2/quote`, always with `chainId: 148` and `settlementCurrency: "USDC"` | `{ quoteId, fiatAmount, fiatCurrency, settlementAmount, exchangeRate, protocolFeeUsd, minimumFeeUsd, tenantFeeUsd?, settlementBaseUsd?, expiresAt }` |
 | `placeOrder({ quoteId, sandboxOutcome? })` | `POST /api/v2/orders`; `sandboxOutcome` becomes the header `x-sandbox-outcome` (`fail`, `pending`, `stuck`, `timeout`, `paidbutfailed`) | `Order` |
 | `verifyOrder(orderId, transactionHash)` | `POST /api/v2/orders/{id}/verify` | `{ status, reasonCode? }`; status `0` pending (send the same hash again), `1` verified, `2` failed. None of the three throws. |
-| `order(orderId)` | `GET /api/v2/orders/{id}` | `Order` |
+| `order(orderId)` | `GET /api/v2/orders/{id}` | `Order`; an answer whose `orderId` is not `orderId` is an error |
 | `rate(country)` | `GET /api/v2/exchange-rate?country=…` | Gaian's `rates` array, entries as sent |
 | `limits(userId, country?)` | `GET /api/v2/limits/user?userId=…` | Gaian's limits object as sent |
 
@@ -38,9 +38,9 @@ Also exported: `GaianError`, `ORDER_STATUS`, `isTerminal`, and the types `Gaian`
 
 Values in the answers:
 
-- Decimals (`fiatAmount`, `settlementAmount`, `exchangeRate`, the fees, `amount`, `settlementAmountBaseUnits`) are strings, whether Gaian sent a string or a number.
+- Decimals (`fiatAmount`, `settlementAmount`, `exchangeRate`, the fees, `amount`, `settlementAmountBaseUnits`) are strings, whether Gaian sent a string or a number. After that conversion each must match `^\d+(\.\d+)?$`: exponent form (a JSON number below 1e-6 or from 1e21 prints as one), a sign, spaces and `""` are a parse error.
 - `expiresAt` is epoch milliseconds. An ISO 8601 string, Unix seconds and Unix milliseconds are all accepted.
-- Fields this module does not name are dropped. Optional fields may be `null` or missing.
+- Fields this module does not name are dropped (the untyped `rates` entries and limits object keep them). Optional fields may be `null` or missing.
 
 **Order status.** `OrderStatus` is `0 | 1 | 2 | 3 | 4 | 10 | 20 | 21 | 22 | 99`; `ORDER_STATUS` maps each code to its documented label (`pending`, `awaiting_deposit`, `payment_received`, `queued`, `processing`, `completed`, `failed`, `cancelled`, `expired`, `unknown`). A code outside the table becomes `99`. `isTerminal(status)` is true for `10`, `20`, `21` and `22`: stop polling there.
 
@@ -49,8 +49,8 @@ Values in the answers:
 - Headers: `X-Gaian-Key`, `X-Gaian-Signature`, `X-Gaian-Timestamp` (Unix seconds), `X-Request-ID`, `User-Agent: standby-server/1.0` (Gaian's firewall rejects default client names), `Accept: application/json`. A `POST` also carries `Content-Type: application/json`.
 - Signature: `base64(HMAC-SHA256(secret, apiKey + METHOD + path + query + body + timestamp))`, no separators, the secret used as a raw string. The alphabet is URL-safe (`+` → `-`, `/` → `_`) and the `=` padding stays.
 - Body: compact JSON with the top-level keys in alphabetical order. The signed string is the string that is sent. Without a body the signed part is empty, and a `POST` sends `Content-Length: 0`.
-- Path ids are percent-encoded; the query is signed exactly as it is sent.
-- Each request has a 10 s time limit (`AbortSignal.timeout`).
+- A user or order id in the path must match `^[A-Za-z0-9_-]{1,128}$`, checked before anything is sent, so it goes into the path as it is and can add no `/`, `.`, `?`, `#` or `%`. The query is built with `URLSearchParams` and signed exactly as it is sent, percent-encoding included.
+- Each request has a 10 s time limit (`AbortSignal.timeout`) and `redirect: "error"`: a redirect would carry the signed headers elsewhere.
 
 ## Errors
 
@@ -61,8 +61,12 @@ Every failure is a `GaianError` with `status`, `code`, `message` and `retryable`
 | Payment API error `{ success: false, error: { code, message } }` | HTTP status | Gaian's code, e.g. `QR_INVALID` | no |
 | User API error `{ message }` | HTTP status | — | no |
 | Other non-2xx answer (plain text, empty body) | HTTP status | — | only for 502, 503, 504 |
+| 2xx answer with a non-null `error`, with `success: false`, or holding nothing but envelope fields (`success`, `requestId`, `data`, `message`, `error`), for example a lone `message` | HTTP status | Gaian's code if any | no |
 | 2xx answer of an unexpected shape; the message names the field | HTTP status | — | no |
-| Network failure or the 10 s limit; the original error is in `cause` | `0` | — | yes |
+| A path id that does not match `^[A-Za-z0-9_-]{1,128}$`; nothing is sent | `400` | `BAD_REQUEST` | no |
+| Network failure or the 10 s limit | `0` | — | yes |
+
+With no answer the message is one of two fixed texts, `Gaian did not answer within 10 s` or `The request to Gaian failed`, and the error has no `cause`. The original error is not kept: for a header value with a control character undici's message quotes the value, and that value is the key. The log gets the fixed text and the error's `name` only.
 
 `retryable` means Gaian itself did not answer. Whether repeating is safe is the caller's call: `placeOrder` may have reached Gaian before a timeout.
 

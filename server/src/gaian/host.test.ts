@@ -1,7 +1,8 @@
-// INV-1: the client talks to the Gaian sandbox and to nothing else.
+// INV-1: the client talks to the Gaian sandbox and to nothing else, on the path it signed.
 import { readdirSync, readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createGaian, GAIAN_BASE_URL } from "./index.ts";
+import { createGaian, GAIAN_BASE_URL, type KycSubmission } from "./index.ts";
+import { sign } from "./sign.ts";
 
 const keys = { apiKey: "gaian_pub_test", apiSecret: "gaian_secret_test" };
 const order = { success: true, requestId: "srv-1", data: { orderId: "ord_1", status: 1 } };
@@ -13,24 +14,40 @@ describe("host (INV-1)", () => {
     expect(GAIAN_BASE_URL).toBe("https://sandbox.gaian.network");
   });
 
-  it("stays on the sandbox whatever the ids are", async () => {
-    const urls: URL[] = [];
+  it("refuses an id that could change the path, before anything is sent", async () => {
+    const urls: string[] = [];
     const fetch: typeof globalThis.fetch = async (input) => {
-      urls.push(new URL(String(input)));
+      urls.push(String(input));
       return Response.json(order);
     };
     const gaian = createGaian({ ...keys, fetch });
-    for (const id of ["..", "../../x", "//evil.example/x", "@evil.example", "https://evil.example", "a?b=1#c", "a\\b"]) {
-      await gaian.order(id);
-      await gaian.verifyOrder(id, "c0ffee");
-      await gaian.markets(id).catch(() => undefined); // the fake answer is an order, not markets
+    const ids = ["..", ".", "a/b", "a?b", "a#b", "", "a".repeat(129), "https://evil.example/x", "a%2Fb", "a b", "a\\b", "ord_1\n"];
+    const calls = (id: string) => [gaian.order(id), gaian.verifyOrder(id, "c0ffee"), gaian.markets(id), gaian.submitKyc(id, {} as KycSubmission)];
+    for (const id of ids) {
+      for (const call of calls(id)) {
+        await expect(call).rejects.toMatchObject({ name: "GaianError", status: 400, code: "BAD_REQUEST", retryable: false });
+      }
     }
-    expect(urls).toHaveLength(21);
-    for (const url of urls) {
-      expect(url.origin).toBe(GAIAN_BASE_URL);
-      expect(url.pathname).toMatch(/^\/api\/v2\//);
-      expect(url.search + url.hash).toBe("");
-    }
+    expect(urls).toEqual([]);
+    // The longest id that passes, and every character class it allows.
+    await gaian.order(`ord_1-${"a".repeat(122)}`).catch(() => undefined); // the fake answer is about ord_1
+    await gaian.verifyOrder("ord_1", "c0ffee");
+    expect(urls).toEqual([`${GAIAN_BASE_URL}/api/v2/orders/ord_1-${"a".repeat(122)}`, `${GAIAN_BASE_URL}/api/v2/orders/ord_1/verify`]);
+  });
+
+  it("signs the query exactly as it goes on the wire, percent-encoding included", async () => {
+    const urls: string[] = [];
+    const signatures: (string | null)[] = [];
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      urls.push(String(input));
+      signatures.push(new Headers(init?.headers).get("X-Gaian-Signature"));
+      return Response.json({ success: true, data: { rates: [] } });
+    };
+    await createGaian({ ...keys, fetch, now: () => 1_766_140_000_000 }).rate("P H+1");
+    const path = "/api/v2/exchange-rate";
+    const query = "country=P+H%2B1";
+    expect(urls).toEqual([`${GAIAN_BASE_URL}${path}?${query}`]);
+    expect(signatures).toEqual([sign({ ...keys, method: "GET", path, query, body: "", timestamp: 1_766_140_000 })]);
   });
 
   it("has no option that names another host, and uses the global fetch by default", async () => {

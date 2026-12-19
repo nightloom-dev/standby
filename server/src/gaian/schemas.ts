@@ -4,10 +4,13 @@ import { z } from "zod";
 
 const text = z.string().nullish();
 
-// Decimals may arrive as strings or as JSON numbers (unverified); callers get a string either way.
-// Note: a JSON number below 1e-6 prints in exponent form. No Gaian amount is that small; if one
-// ever is, parse the response text with a parser that keeps number literals.
-const decimal = z.union([z.string(), z.number()]).transform(String);
+// Decimals may arrive as strings or as JSON numbers (unverified); callers get a string either way,
+// digits with an optional fraction. Exponent form (a JSON number below 1e-6 prints as one), a sign,
+// spaces and "" are parse errors: money is never read from a string that could mean two things.
+const decimal = z
+  .union([z.string(), z.number()])
+  .transform(String)
+  .pipe(z.string().regex(/^\d+(\.\d+)?$/, "expected a plain decimal: digits, optionally a dot and digits"));
 
 // ISO 8601 string, Unix seconds or Unix milliseconds (unverified) → epoch milliseconds.
 const instant = z

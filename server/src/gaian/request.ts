@@ -11,20 +11,22 @@ const TIMEOUT_MS = 10_000;
 // Gaian's firewall answers 403 "error code: 1010" to the default name of an HTTP client.
 const USER_AGENT = "standby-server/1.0";
 const GATEWAY_STATUSES: ReadonlySet<number> = new Set([502, 503, 504]);
+const NO_ANSWER_IN_TIME = `Gaian did not answer within ${TIMEOUT_MS / 1000} s`;
+const REQUEST_FAILED = "The request to Gaian failed";
 
 export class GaianError extends Error {
   override readonly name = "GaianError";
-  /** HTTP status of Gaian's answer; 0 when no answer arrived (network failure or timeout). */
+  /** HTTP status of Gaian's answer; 0 when no answer arrived (network failure or timeout); 400 for an id refused before sending. */
   readonly status: number;
   /** Gaian's error code when the answer carried one, for example "QR_INVALID". */
   readonly code: string | undefined;
   /** True when Gaian itself did not answer: no response, or 502/503/504. Such a call may be repeated. */
   readonly retryable: boolean;
 
-  constructor(status: number, message: string, options: { code?: string; cause?: unknown } = {}) {
-    super(message, { cause: options.cause });
+  constructor(status: number, message: string, code?: string) {
+    super(message);
     this.status = status;
-    this.code = options.code;
+    this.code = code;
     this.retryable = status === 0 || GATEWAY_STATUSES.has(status);
   }
 }
@@ -55,6 +57,11 @@ const envelopeSchema = z.object({
   message: z.string().nullish(),
   error: z.object({ code: z.string().nullish(), message: z.string().nullish() }).nullish(),
 });
+const ENVELOPE_KEYS: ReadonlySet<string> = new Set(["success", "requestId", "data", "message", "error"]);
+
+/** The data has a field of its own, not only envelope fields such as a lone `message`. */
+const hasOwnField = (data: unknown): boolean =>
+  typeof data === "object" && data !== null && Object.keys(data).some((key) => !ENVELOPE_KEYS.has(key));
 
 function parse<T>(schema: z.ZodType<T>, status: number, text: string): T {
   let json: unknown;
@@ -64,15 +71,16 @@ function parse<T>(schema: z.ZodType<T>, status: number, text: string): T {
     json = undefined; // an empty body or a gateway's plain text
   }
   const envelope = envelopeSchema.safeParse(json);
-  if (status < 200 || status > 299 || !envelope.success || envelope.data.success === false) {
-    const failure = envelope.success ? envelope.data : undefined;
-    const fallback = `Gaian answered HTTP ${status}: ${text.trim().slice(0, 200) || "an empty body"}`;
-    throw new GaianError(status, failure?.error?.message ?? failure?.message ?? fallback, {
-      code: failure?.error?.code ?? undefined,
-    });
-  }
   // No "data" key: the body itself is the data (the docs disagree on create user: data.userId or a bare { userId }).
-  const data = schema.safeParse(envelope.data.data ?? json);
+  const payload = envelope.data?.data ?? json;
+  // A 2xx counts as a failure too when it carries an error, says success: false or holds nothing but a message.
+  const failed = !envelope.success || envelope.data.success === false || envelope.data.error != null || !hasOwnField(payload);
+  if (status < 200 || status > 299 || failed) {
+    const failure = envelope.data;
+    const fallback = `Gaian answered HTTP ${status}: ${text.trim().slice(0, 200) || "an empty body"}`;
+    throw new GaianError(status, failure?.error?.message ?? failure?.message ?? fallback, failure?.error?.code ?? undefined);
+  }
+  const data = schema.safeParse(payload);
   if (!data.success) {
     throw new GaianError(status, `Gaian answered with an unexpected shape: ${z.prettifyError(data.error)}`);
   }
@@ -106,15 +114,18 @@ export function createSend(options: GaianOptions): Send {
         method,
         headers,
         body: body === "" ? undefined : body,
+        // A redirect would carry the signed headers to wherever it points.
+        redirect: "error",
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
       status = response.status;
       text = await response.text();
     } catch (cause) {
-      const timedOut = cause instanceof Error && cause.name === "TimeoutError";
-      const reason = cause instanceof Error ? cause.message : String(cause);
-      const message = timedOut ? `Gaian did not answer within ${TIMEOUT_MS / 1000} s` : `Gaian request failed: ${reason}`;
-      throw new GaianError(0, message, { cause });
+      // Only the name, never the message or the error itself: for a header value with a control
+      // character undici's message quotes the value, and that value is the key.
+      const name = cause instanceof Error ? cause.name : typeof cause;
+      console.error("gaian: the request failed", name);
+      throw new GaianError(0, name === "TimeoutError" ? NO_ANSWER_IN_TIME : REQUEST_FAILED);
     }
     return parse(schema, status, text);
   };

@@ -1,7 +1,10 @@
 // POST /api/send: the only way a browser transaction reaches the chain (INV-3).
-// A body is checked against the write allow-list (server-api.md §6), then sent to OpenZeppelin
-// Channels testnet, which builds the envelope and pays the fee.
-import { Address, xdr } from "@stellar/stellar-sdk";
+// A body is checked against the write allow-list (allow.ts, server-api.md §6), then sent to
+// OpenZeppelin Channels testnet, which builds the envelope and pays the fee.
+import { xdr } from "@stellar/stellar-sdk";
+import { isAllowed, isAuthAllowed, type SendAllowList } from "./allow.ts";
+
+export { SEND_FUNCTIONS, type SendAllowList } from "./allow.ts";
 
 /** The URL the Channels client posts to: its base URL plus "/". */
 export const CHANNELS_URL = "https://channels.openzeppelin.com/testnet/";
@@ -10,13 +13,7 @@ export const CHANNELS_URL = "https://channels.openzeppelin.com/testnet/";
 // hash from that answer, so the wait cannot be skipped.
 const CHANNELS_TIMEOUT_MS = 30_000;
 
-/** The `line` functions a browser may call. `settle` and `attest` are signed by the server. */
-export const SEND_FUNCTIONS: ReadonlySet<string> = new Set(["create_line", "join", "set_home", "unlock", "spend"]);
-
-/** Public ids from deployments/testnet.json. A null id allows nothing of its kind. */
-export type SendAllowList = { line: string | null; accountWasmHash: string | null };
-
-export type SendParams = { func: string; auth: string[] } | { xdr: string };
+export type SendParams = { func: string; auth: string[] };
 
 export type SendFailure = {
   ok: false;
@@ -45,8 +42,13 @@ const malformed = (message: string): SendFailure => ({ ok: false, status: 400, c
 const refused = (message: string): SendFailure => ({ ok: false, status: 403, code: "NOT_ALLOWED", message });
 const upstream = (message: string): SendFailure => ({ ok: false, status: 502, code: "UPSTREAM", message });
 
-const BODY_SHAPE = "Body must be { func, auth } or { xdr }, each value base64 XDR in its canonical form";
+const BODY_SHAPE = "Body must be { func, auth }, each value base64 XDR in its canonical form";
 const OFF_LIST = "This call is not on the /api/send allow-list";
+const BAD_AUTH = "An authorization entry is not one that /api/send forwards with this call";
+// The two texts for a request that got no answer. Never the error's own text: for a header value
+// with a control character undici's message quotes the value, and that value is the key.
+const NO_ANSWER_IN_TIME = `Channels did not answer within ${CHANNELS_TIMEOUT_MS / 1000} s`;
+const REQUEST_FAILED = "The request to Channels failed";
 
 /**
  * Decodes base64 XDR and accepts only its canonical encoding, so that the value checked here
@@ -61,69 +63,28 @@ function decode<T extends { toXdr(format: "base64"): string }>(input: string, pa
   }
 }
 
-function isAllowed(func: xdr.HostFunction, allow: SendAllowList): boolean {
-  switch (func.type) {
-    case "hostFunctionTypeInvokeContract": {
-      const { contractAddress, functionName } = func.invokeContract;
-      return (
-        allow.line !== null &&
-        contractAddress.equals(Address.fromString(allow.line).toScAddress()) &&
-        SEND_FUNCTIONS.has(functionName.toString())
-      );
-    }
-    case "hostFunctionTypeCreateContract":
-    case "hostFunctionTypeCreateContractV2": {
-      const { executable } = func.value;
-      return (
-        allow.accountWasmHash !== null &&
-        executable.type === "contractExecutableWasm" &&
-        xdr.encodeBytes(executable.wasmHash.toBytes(), "hex") === allow.accountWasmHash.toLowerCase()
-      );
-    }
-    default:
-      return false;
-  }
-}
-
-/** The host function of an envelope that holds exactly one invokeHostFunction operation. */
-function onlyHostFunction(envelope: xdr.TransactionEnvelope): xdr.HostFunction | null {
-  if (envelope.type !== "envelopeTypeTx") return null;
-  const [operation, ...others] = envelope.v1.tx.operations;
-  if (!operation || others.length > 0 || operation.body.type !== "invokeHostFunction") return null;
-  return operation.body.invokeHostFunctionOp.hostFunction;
-}
-
 /**
- * Decides whether a parsed body may go to Channels. The body must be exactly `{ func, auth }`
- * or exactly `{ xdr }`. Channels takes more parameters (`skipWait`, `fundRelayerId`,
- * `getTransaction`, `management`); none of them passes here.
+ * Decides whether a parsed body may go to Channels. The body must be exactly `{ func, auth }`.
+ * Channels takes more parameters (`xdr`, `skipWait`, `fundRelayerId`, `getTransaction`,
+ * `management`); none of them passes here.
  */
 export function checkSend(body: unknown, allow: SendAllowList): SendCheck {
   if (typeof body !== "object" || body === null || Array.isArray(body)) return malformed(BODY_SHAPE);
-  const { func, auth, xdr: envelopeXdr } = body as Record<string, unknown>;
   const keys = Object.keys(body).sort().join(",");
+  // The kit's sendXdr() body. The kit posts it only with a deployer of its own (deploy-ops.js
+  // line 205), which this app does not have, and its auth entries would go unchecked.
+  if (keys === "xdr") return refused("/api/send does not relay { xdr }; send { func, auth }");
+  if (keys !== "auth,func") return malformed(BODY_SHAPE);
 
-  if (keys === "auth,func") {
-    if (typeof func !== "string" || !Array.isArray(auth)) return malformed(BODY_SHAPE);
-    if (!auth.every((entry): entry is string => typeof entry === "string")) return malformed(BODY_SHAPE);
-    const hostFunction = decode(func, (base64) => xdr.HostFunction.fromXdr(base64, "base64"));
-    const authDecodes = auth.every((entry) => decode(entry, (base64) => xdr.SorobanAuthorizationEntry.fromXdr(base64, "base64")));
-    if (!hostFunction || !authDecodes) return malformed(BODY_SHAPE);
-    if (!isAllowed(hostFunction, allow)) return refused(OFF_LIST);
-    return { ok: true, params: { func, auth } };
-  }
-
-  if (keys === "xdr") {
-    if (typeof envelopeXdr !== "string") return malformed(BODY_SHAPE);
-    const envelope = decode(envelopeXdr, (base64) => xdr.TransactionEnvelope.fromXdr(base64, "base64"));
-    if (!envelope) return malformed(BODY_SHAPE);
-    const hostFunction = onlyHostFunction(envelope);
-    if (!hostFunction) return refused("The envelope must hold exactly one invokeHostFunction operation");
-    if (!isAllowed(hostFunction, allow)) return refused(OFF_LIST);
-    return { ok: true, params: { xdr: envelopeXdr } };
-  }
-
-  return malformed(BODY_SHAPE);
+  const { func, auth } = body as Record<string, unknown>;
+  if (typeof func !== "string" || !Array.isArray(auth)) return malformed(BODY_SHAPE);
+  if (!auth.every((entry): entry is string => typeof entry === "string")) return malformed(BODY_SHAPE);
+  const hostFunction = decode(func, (base64) => xdr.HostFunction.fromXdr(base64, "base64"));
+  const entries = auth.flatMap((entry) => decode(entry, (base64) => xdr.SorobanAuthorizationEntry.fromXdr(base64, "base64")) ?? []);
+  if (!hostFunction || entries.length !== auth.length) return malformed(BODY_SHAPE);
+  if (!isAllowed(hostFunction, allow)) return refused(OFF_LIST);
+  if (!isAuthAllowed(hostFunction, entries)) return refused(BAD_AUTH);
+  return { ok: true, params: { func, auth } };
 }
 
 const stringOrNull = (value: unknown): string | null => (typeof value === "string" ? value : null);
@@ -154,7 +115,9 @@ export async function relaySend(bodyText: string, deps: RelayDeps): Promise<Send
     });
     reply = record(await response.json().catch(() => null));
   } catch (cause) {
-    return upstream(`Channels did not answer: ${cause instanceof Error ? cause.message : String(cause)}`);
+    const name = cause instanceof Error ? cause.name : typeof cause;
+    console.error("relay: the request to Channels failed", name);
+    return upstream(name === "TimeoutError" ? NO_ANSWER_IN_TIME : REQUEST_FAILED);
   }
   const data = record(reply?.data);
   if (!response.ok || reply?.success !== true || !data) {

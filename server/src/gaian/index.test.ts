@@ -88,7 +88,7 @@ describe("signed requests", () => {
     expect(user.last().headers.get("X-Gaian-Signature")).toBe("J7J_X83M-dy8Ux4ykVW82QBUH4m46FN7E2l1bUoQ598=");
   });
 
-  it("sends the key, a timestamp in seconds, its own client name and a time limit", async () => {
+  it("sends the key, a timestamp in seconds, its own client name, a time limit and follows no redirect", async () => {
     const { gaian, last } = client(200, payment({ rates: RATES }), { requestId: () => "req-7" });
     await gaian.rate("PH");
     expect(last().headers.get("X-Gaian-Key")).toBe(apiKey);
@@ -96,6 +96,7 @@ describe("signed requests", () => {
     expect(last().headers.get("X-Gaian-Timestamp")).toBe("1766140000");
     expect(last().headers.get("User-Agent")).toMatch(/^standby-server\//);
     expect(last().init.signal).toBeInstanceOf(AbortSignal);
+    expect(last().init.redirect).toBe("error");
     expect(JSON.stringify([...last().headers])).not.toContain(apiSecret);
   });
 

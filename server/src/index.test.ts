@@ -24,7 +24,7 @@ const lineCall = (name: string) =>
 // One USGS event, an hour old; EMSC answers with no events.
 const quake = {
   id: "us7000test",
-  properties: { net: "us", time: NOW - 3_600_000, mag: 5.1, place: "12 km N of Somewhere", url: "https://earthquake.usgs.gov/earthquakes/eventpage/us7000test" },
+  properties: { type: "earthquake", net: "us", time: NOW - 3_600_000, mag: 5.1, place: "12 km N of Somewhere", url: "https://earthquake.usgs.gov/earthquakes/eventpage/us7000test" },
   geometry: { coordinates: [125.5, 5.5, 10] },
 };
 const feeds: typeof fetch = async (input) =>
@@ -43,7 +43,7 @@ function setup(deps: Partial<Deps> = {}) {
     contractIds: noContracts,
     now: () => NOW,
     quakeChain: null,
-    relay: { allowList: async () => ({ line: LINE, accountWasmHash: null }), apiKey: "test-key", fetch: channels },
+    relay: { allowList: async () => ({ line: LINE, accountWasmHash: null, webauthnVerifier: null }), apiKey: "test-key", fetch: channels },
     ...deps,
     rpc,
     fetch,
