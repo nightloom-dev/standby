@@ -1,25 +1,18 @@
-# Модуль contracts
+# contracts
 
-- Владелец: naezo (см. OWNERS)
-- Пути: contracts/
-- Контракты: docs/architecture/contracts/quake-registry.md, line.md
-- Связанные ADR: ADR-0002
+**Purpose.** The Soroban contracts of Standby: one Cargo workspace at the repo root with four crates. Source of truth: `docs/architecture/contracts/quake-registry.md` and `line.md`. Owner: naezo (see `OWNERS`). Paths: `contracts/`. Related ADR: ADR-0002.
 
-## Назначение
+**Entry.** Each crate's entry is `src/lib.rs`.
 
-Soroban-контракты Standby: Cargo workspace в корне, четыре крейта.
+**Crates.**
 
-## Публичный API
+| Crate | Kind | What it is |
+| --- | --- | --- |
+| `contracts/quake-registry` | cdylib | quake registry; empty constructor for now |
+| `contracts/line` | cdylib | payout line; empty constructor for now |
+| `contracts/share-split` | no_std lib | share split; empty for now |
+| `contracts/zone-check` | no_std lib | zone check; empty for now |
 
-- `contracts/quake-registry` (cdylib, `src/lib.rs`) — реестр землетрясений; пока пустой конструктор.
-- `contracts/line` (cdylib, `src/lib.rs`) — линия выплат; пока пустой конструктор.
-- `contracts/share-split` (no_std lib, `src/lib.rs`) — раздел долей; пока пусто.
-- `contracts/zone-check` (no_std lib, `src/lib.rs`) — проверка зоны; пока пусто.
+**Depends on.** `soroban-sdk` 30.0.0 (workspace dependency, `testutils` in dev-dependencies only); only crates from `docs/architecture/deps.allow`.
 
-## Зависит от
-
-`soroban-sdk` 30.0.0 (workspace); только из deps.allow.
-
-## Заметки для воркера
-
-`stellar contract build` (wasm32v1-none) даёт quake_registry.wasm и line.wasm. Release-профиль — в корневом Cargo.toml.
+**Build.** `stellar contract build` (target wasm32v1-none) writes `quake_registry.wasm` and `line.wasm`. The release profile is in the root `Cargo.toml`.

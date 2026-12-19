@@ -16,7 +16,6 @@ mod test {
     #[test]
     fn deploys() {
         let env = Env::default();
-        let id = env.register(Line, ());
-        assert_eq!(env.as_contract(&id, || 1), 1);
+        env.register(Line, ());
     }
 }
