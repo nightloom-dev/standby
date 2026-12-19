@@ -1,0 +1,52 @@
+# Разрешённые зависимости: <пакет> <ADR-NNNN>
+# verify сверяет манифесты (package.json, Cargo.toml) с этим списком; ADR-файл должен существовать.
+# Внутренние крейты (path / workspace = true) сюда не пишутся; npm-воркспейсы (@standby/*) пишутся.
+
+# TS toolchain
+typescript ADR-0002
+@types/node ADR-0002
+dependency-cruiser ADR-0002
+vitest ADR-0002
+@playwright/test ADR-0002
+@axe-core/playwright ADR-0002
+
+# web
+vite ADR-0002
+@vitejs/plugin-react ADR-0002
+react ADR-0002
+react-dom ADR-0002
+@types/react ADR-0002
+@types/react-dom ADR-0002
+@stellar/stellar-sdk ADR-0002
+smart-account-kit ADR-0002
+maplibre-gl ADR-0002
+geist ADR-0002
+lucide-react ADR-0002
+
+# server
+zod ADR-0002
+@openzeppelin/relayer-plugin-channels ADR-0002
+
+# workspaces and generated bindings
+@standby/api ADR-0002
+@standby/chain ADR-0002
+@standby/zone-proof ADR-0002
+buffer ADR-0002
+
+# ZK
+circomlib ADR-0002
+snarkjs ADR-0002
+poseidon-lite ADR-0002
+
+# Rust / Soroban
+soroban-sdk ADR-0002
+ark-bn254 ADR-0002
+ark-ec ADR-0002
+ark-ff ADR-0002
+ark-serialize ADR-0002
+ark-groth16 ADR-0002
+ark-std ADR-0002
+serde ADR-0002
+serde_json ADR-0002
+hex ADR-0002
+num-bigint ADR-0002

@@ -1,0 +1,118 @@
+# Шаги стека для scripts/verify (Standby: TS по профилю ts + Rust/Soroban по профилю rust). Порядок = порядок выполнения.
+# `fast` — шаг входит в `verify --fast` (локальный набор воркера; строка — своя команда для него),
+# остальное идёт в CI. `report` + `format` (jscpd | knip) — красный только за находки в строках этой ветки.
+# `needs_env` — шаг без этой переменной не запускается и попадает в «не прогнано». Env шагов:
+# $LONGHAUL_BASE_SHA, $LONGHAUL_MODULE, $LONGHAUL_PATHS (пути модуля ветки воркера из OWNERS).
+# `when` — шаг идёт, только если есть такой файл (Rust — с Cargo.toml в корне, его заводит naezo в N1).
+# Пути, которые ветка воркера не меняет (в дополнение к базовым из scripts/lhlib.py).
+worker_protected = ["packages/api/src/", ".dependency-cruiser.cjs", "tsconfig.json", "tsconfig.base.json", "web/tsconfig.json", "playwright.config.ts", "vitest.config.ts", "clippy.toml", "rustfmt.toml", ".gitleaks.toml", ".gitleaksignore"]
+
+# ---------- TypeScript ----------
+
+[[step]]
+name = "typecheck"
+run = "npm run -s typecheck"
+fast = true
+
+[[step]]
+name = "test"
+run = "npm run -s test"
+fast = "npx vitest run --passWithNoTests --exclude 'e2e/**' $LONGHAUL_PATHS"
+
+# Стрелки ARCHITECTURE.md (dependency-cruiser): INV-7, INV-11..INV-16.
+[[step]]
+name = "arch"
+run = "npm run -s lint:deps"
+fast = true
+
+[[step]]
+name = "build"
+run = "npm run -s build"
+
+# AC-12 / INV-2: самопроверка сканера и сканирование собранного web/dist (после build).
+[[step]]
+name = "scan-bundle"
+run = "node scripts/scan-bundle.mjs --self-test && node scripts/scan-bundle.mjs web/dist"
+
+# Grep-инварианты SPEC §8: INV-1, INV-5, AC-12 в исходниках, INV-2 секреты в файлах.
+[[step]]
+name = "spec-invariants"
+run = "scripts/invariants"
+fast = true
+
+# Дубли кода: новый клон в строках ветки — красный. jscpd через npx, версия закреплена (не зависимость).
+[[step]]
+name = "duplicates"
+run = "npx --yes jscpd@5.4.4 --silent --absolute --ignore '**/dist/**,**/fixtures/**,**/target/**,**/build/**' --reporters json --output .longhaul/tmp/jscpd $(ls -d server web packages api contracts 2>/dev/null)"
+report = ".longhaul/tmp/jscpd/jscpd-report.json"
+format = "jscpd"
+
+# Секреты в коммитах ветки; без gitleaks локально — «не прогнано», в CI обязателен.
+[[step]]
+name = "secrets"
+run = "if command -v gitleaks >/dev/null; then gitleaks git --no-banner --redact --log-opts=\"${LONGHAUL_BASE_SHA:+$LONGHAUL_BASE_SHA..}HEAD\" .; elif [ -n \"$CI\" ]; then echo 'gitleaks не установлен'; exit 1; else echo 'longhaul:skip gitleaks не установлен — проверит CI'; fi"
+fast = true
+
+# ---------- Rust / Soroban (naezo): только при Cargo.toml в корне ----------
+# Без cargo/stellar локально — «не прогнано», в CI обязательны (verify.yml ставит их при Cargo.toml).
+
+[[step]]
+name = "rust-fmt"
+when = "Cargo.toml"
+run = "if command -v cargo >/dev/null; then cargo fmt --all --check; elif [ -n \"$CI\" ]; then echo 'cargo не установлен'; exit 1; else echo 'longhaul:skip cargo не установлен — проверит CI'; fi"
+fast = true
+
+# clippy -D warnings заодно typecheck и мёртвый код (dead_code, unused_*).
+[[step]]
+name = "rust-lint"
+when = "Cargo.toml"
+run = "if command -v cargo >/dev/null; then cargo clippy -q --workspace --all-targets -- -D warnings; elif [ -n \"$CI\" ]; then echo 'cargo не установлен'; exit 1; else echo 'longhaul:skip cargo не установлен — проверит CI'; fi"
+fast = true
+
+[[step]]
+name = "rust-test"
+when = "Cargo.toml"
+run = "if command -v cargo >/dev/null; then cargo test -q --workspace; elif [ -n \"$CI\" ]; then echo 'cargo не установлен'; exit 1; else echo 'longhaul:skip cargo не установлен — проверит CI'; fi"
+fast = true
+
+# Контракты собираются в wasm так, как их деплоит N7.
+[[step]]
+name = "contract-build"
+when = "Cargo.toml"
+run = "if command -v stellar >/dev/null; then stellar contract build; elif [ -n \"$CI\" ]; then echo 'stellar CLI не установлен'; exit 1; else echo 'longhaul:skip stellar CLI не установлен — проверит CI'; fi"
+
+# Неиспользуемые зависимости крейтов (мёртвый код внутри крейта ловит clippy).
+[[step]]
+name = "rust-deadcode"
+when = "Cargo.toml"
+run = "if command -v cargo-machete >/dev/null; then cargo machete; elif [ -n \"$CI\" ]; then echo 'cargo-machete не установлен'; exit 1; else echo 'longhaul:skip cargo-machete не установлен — проверит CI'; fi"
+
+# Тесты vitest по прогону (а не `vitest list`: тот не разворачивает it.each — 226 вместо 434).
+[test_count]
+run = "f=$(mktemp) && npx vitest run --passWithNoTests --exclude 'e2e/**' --reporter=json --outputFile=\"$f\" >/dev/null 2>&1; python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[\"numTotalTests\"])' \"$f\"; rm -f \"$f\""
+
+# Известные флаки: шаг повторяется один раз, повтор виден в выводе. <шаг> = "<задача bd: что мигает>"
+[flaky]
+# test = "standby-x1: что мигает"
+
+# Процесс проекта (scripts/hydrate, scripts/land).
+[process]
+gates = false         # хакатон: вехи без гейтов людей, демо — сообщением to:human
+state_chars = 4000    # лимит STATE машины в bd
+verify = "ci"         # ci: воркер — verify --fast и push, полный verify — CI на SHA; local: CI не стартует (биллинг)
+neighbor_timeout = 4  # ч: сосед молчит дольше — вопрос уходит людям (to:human)
+contracts = ["docs/architecture/contracts/", "packages/api/src/"]  # правка — только с peer_approve соседа (scripts/land)
+
+# Лимиты доков в символах сверх встроенных (AGENTS.md 12000, модули 8000, ADR 4000, ...).
+# Красный — только если ветка раздувает файл сверх лимита.
+[limits]
+# diff_exclude = ["packages/chain/src/generated/**"]   # не считать в размере диффа ветки (diff-size: >400 ⚠, >800 красный)
+
+# Номера, которые две ветки не должны занять одновременно (ADR проверяются всегда).
+[unique_numbers]
+dirs = []
+ids = []
+
+# Проектная уборка для `scripts/hydrate gc` (контейнеры, кэши сборки).
+[gc]
+# run = "..."

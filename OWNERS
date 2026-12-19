@@ -1,0 +1,16 @@
+# Владение модулями (из docs/TASKS.md). Меняется только людьми.
+# Формат: <модуль> <машина> <путь> [<путь>...]   (каталог — с / на конце)
+# Ветка воркера <модуль>/<id> может менять только пути своей машины и общие (не указанные здесь).
+# Общие: корневые package.json, package-lock.json, Cargo.toml, Cargo.lock, docs/.
+# scripts/ целиком — защищённый путь для веток воркера (lhlib.py): скрипты deploy и infra пишет лид (ветка lead/…).
+
+contracts  naezo     contracts/
+circuits   naezo     circuits/
+chain      naezo     packages/chain/
+zoneproof  naezo     packages/zone-proof/
+deploy     naezo     deployments/ scripts/deploy-contracts scripts/bindings scripts/seed
+
+server     unwinned  server/ api/ packages/api/
+web        unwinned  web/
+e2e        unwinned  e2e/
+infra      unwinned  .github/ scripts/scan-bundle.mjs scripts/invariants vercel.json README.md

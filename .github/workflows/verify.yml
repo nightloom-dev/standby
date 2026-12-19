@@ -1,0 +1,54 @@
+name: verify
+# Полный verify — здесь, на каждый push любой ветки: воркер пушит ветку после `verify --fast`,
+# ревьюер и scripts/land берут результат по SHA (`scripts/hydrate ci`). Проверка "verify" нужна для main.
+# deploy.yml идёт после зелёного прогона этого workflow на main (по имени "verify").
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    env:
+      LONGHAUL_BRANCH: ${{ github.head_ref || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: gitleaks (секреты в коммитах ветки)
+        run: |
+          mkdir -p ~/.local/bin && echo ~/.local/bin >> "$GITHUB_PATH"
+          # версия и sha256 закреплены: архив сверяется с хэшем из релиза v8.30.1
+          curl -sSfL -o /tmp/gitleaks.tgz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  /tmp/gitleaks.tgz' | sha256sum -c -
+          tar -xzf /tmp/gitleaks.tgz -C ~/.local/bin gitleaks
+      # Rust/Soroban (naezo) — только когда в корне есть Cargo.toml.
+      - if: hashFiles('Cargo.toml') != ''
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+          targets: wasm32v1-none
+      - if: hashFiles('Cargo.toml') != ''
+        uses: Swatinem/rust-cache@v2
+      - if: hashFiles('Cargo.toml') != ''
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-machete
+      - name: Stellar CLI 30.0.1 (stellar contract build)
+        if: hashFiles('Cargo.toml') != ''
+        run: |
+          mkdir -p ~/.local/bin && echo ~/.local/bin >> "$GITHUB_PATH"
+          # версия и sha256 закреплены (digest ассета релиза v30.0.1)
+          curl -sSfL -o /tmp/stellar.tgz https://github.com/stellar/stellar-cli/releases/download/v30.0.1/stellar-cli-30.0.1-x86_64-unknown-linux-gnu.tar.gz
+          echo '48c70074020e09af0a3ebbd2bf62d53c9aec47935e49a112d3cd90fb4e37658f  /tmp/stellar.tgz' | sha256sum -c -
+          tar -xzf /tmp/stellar.tgz -C ~/.local/bin stellar
+      - run: scripts/verify
