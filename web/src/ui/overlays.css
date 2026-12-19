@@ -1,0 +1,118 @@
+/* Things that sit above the page: the dialog and the toasts. */
+.dialog {
+  width: min(34rem, calc(100vw - 2rem));
+  max-height: min(44rem, calc(100dvh - 2rem));
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 32px 80px -24px rgb(0 0 0 / 0.9);
+  overflow: auto;
+}
+
+.dialog[open] {
+  animation: rise var(--base) var(--ease) both;
+}
+
+.dialog::backdrop {
+  background: rgb(8 6 4 / 0.72);
+  backdrop-filter: blur(3px);
+}
+
+.dialog__head {
+  position: sticky;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-4) var(--space-4) var(--space-5);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.dialog__title {
+  font-size: var(--text-lg);
+}
+
+.dialog__body {
+  padding: var(--space-5);
+}
+
+.toasts {
+  position: fixed;
+  right: var(--space-4);
+  bottom: var(--space-4);
+  left: var(--space-4);
+  z-index: 30;
+  display: grid;
+  justify-items: end;
+  gap: var(--space-2);
+  pointer-events: none;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.98);
+  }
+}
+
+.toast {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-3);
+  width: min(24rem, 100%);
+  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--raised);
+  box-shadow: 0 18px 40px -16px rgb(0 0 0 / 0.85);
+  pointer-events: auto;
+  animation: toast-in var(--base) var(--ease) both;
+}
+
+.toast__icon {
+  margin-top: 0.125rem;
+  color: var(--muted);
+}
+
+.toast--accent .toast__icon {
+  color: var(--accent);
+}
+
+.toast--ok .toast__icon {
+  color: var(--ok);
+}
+
+.toast--warn .toast__icon {
+  color: var(--warn);
+}
+
+.toast__title {
+  font-weight: 600;
+}
+
+.toast__body {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.icon-button {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.icon-button:hover {
+  background: var(--hover);
+  color: var(--text);
+}

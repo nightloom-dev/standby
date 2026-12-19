@@ -3,6 +3,7 @@
 import { Config, Networks } from "@stellar/stellar-sdk";
 import type { AssembledTransaction } from "@stellar/stellar-sdk/contract";
 import { IndexedDBStorage, SmartAccountKit } from "smart-account-kit";
+import { SIGNATURE_LEDGERS } from "../ports.ts";
 import { toWalletError, WalletError } from "./errors.ts";
 
 export { WalletError, type WalletErrorCode } from "./errors.ts";
@@ -34,6 +35,9 @@ function getKit(): SmartAccountKit {
     webauthnVerifierAddress: webauthnVerifier,
     relayerUrl: "/api/send",
     rpName: "Standby",
+    // A signed call can land only this long (about 10 min), so a payment whose answer got lost
+    // knows when it can no longer land. The kit's own default is an hour.
+    signatureExpirationLedgers: SIGNATURE_LEDGERS,
     storage: new IndexedDBStorage(),
     // No external indexer or Horizon: the browser calls only its own origin. As a result, a
     // wallet reconnects only in the browser that created it while the RPC retains its creation tx.
