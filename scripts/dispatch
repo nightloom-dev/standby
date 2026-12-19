@@ -26,7 +26,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from lhlib import (ROOT, bd_json, bd_run, ci_state, common_dir, git, load_profile, meta_of,  # noqa: E402
+from lhlib import (ROOT, bd_json, bd_run, board_post, ci_state, common_dir, git, load_profile, meta_of,  # noqa: E402
                    notify_lead, run, same_change, verify_mode)
 
 DIR = ROOT / ".longhaul" / "tmp" / "dispatch"
@@ -114,6 +114,7 @@ def start(p, st, tid, role, wt, extra=""):
     PROCS[tid] = proc
     t = task(p, tid)
     st["jobs"][tid] = {"role": role, "pid": proc.pid, "started": int(time.time()), "wt": str(wt), "out": str(out),
+                       "model": "" if role == "land" else model,
                        "head": git("-C", str(wt), "rev-parse", "HEAD"),
                        "rejects": int(meta_of(t).get("review_rejects") or 0)}
     log(f"{tid}: {role} #{n} запущен" + (f" ({extra.strip()[:60]})" if extra else ""))
@@ -317,7 +318,16 @@ def tick(p, st, last_status):
         last_status = time.time()
     fill(p, st)
     save(st)
+    report(p, st)
     return last_status
+
+
+def report(p, st, gone=False):
+    """The board shows what runs here: one small POST per pass (nothing waits on it if the board is down)."""
+    t = time.time()
+    board_post(p, {"kind": "dispatch", "gone": gone, "slots": int(p.get("max_workers") or 1),
+                   "jobs": [{"task": tid, "role": j["role"], "model": j.get("model", ""), "age": int(t - j["started"])}
+                            for tid, j in st["jobs"].items()]})
 
 
 def main(argv):
@@ -345,11 +355,15 @@ def main(argv):
     last = 0.0 if "--once" not in argv else time.time()
     log(f"диспетчер {p['machine']}: слотов {p['max_workers']}, verify = {verify_mode(p)}, "
         f"режим прав {p['dispatch']['permission_mode']}")
-    while True:
-        last = tick(p, st, last)
-        if "--once" in argv:
-            return 0
-        time.sleep(int(p["dispatch"].get("interval") or 60))
+    try:
+        while True:
+            last = tick(p, st, last)
+            if "--once" in argv:
+                return 0
+            time.sleep(int(p["dispatch"].get("interval") or 60))
+    except KeyboardInterrupt:
+        report(p, st, gone=True)
+        raise
 
 
 if __name__ == "__main__":

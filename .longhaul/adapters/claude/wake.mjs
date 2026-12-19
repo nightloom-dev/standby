@@ -15,7 +15,8 @@
 // --check: `hydrate doctor` — bd reachable, a test event goes through the inbox; nothing is consumed.
 // No dependencies: MCP over stdio is newline-delimited JSON-RPC.
 import { execFile } from 'node:child_process';
-import { mkdir, readdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { unlinkSync } from 'node:fs';
+import { mkdir, readdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -186,10 +187,37 @@ async function channelOn() {
   return /--(dangerously-load-development-)?channels\b/.test(parent);
 }
 
+// The board shows the lead: this server lives as long as the session; guard.py touches lead.active on each of the
+// lead's tool calls; `hydrate wait` holds wait.pid while it waits. A report every 30 s, the last one on exit.
+const TMP = path.join(ROOT, '.longhaul', 'tmp');
+let report = async () => {};
+
+function liveReports(profile, channel) {
+  const url = (profile.board_url || '').replace(/\/$/, '');
+  if (!url || !profile.machine) return;
+  report = async (gone = false) => {
+    const project = JSON.parse(await readFile(path.join(ROOT, '.beads', 'metadata.json'), 'utf8').catch(() => '{}'))
+      .dolt_database;
+    if (!project) return;
+    const act = await stat(path.join(TMP, 'lead.active')).catch(() => null);
+    const pid = Number(await readFile(path.join(TMP, 'wait.pid'), 'utf8').catch(() => '')) || 0;
+    let waiting = false;
+    try { waiting = pid > 0 && process.kill(pid, 0); } catch { /* not running */ }
+    await fetch(`${url}/live`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ project, machine: profile.machine, kind: 'lead', gone, channel, waiting,
+        idle: act ? Math.round((Date.now() - act.mtimeMs) / 1000) : null }),
+      signal: AbortSignal.timeout(5000) }).catch(() => {});
+  };
+  report();
+  setInterval(() => report(), 30000);
+}
+
 async function start() {
   const { profile, env } = await setup();
+  const channel = await channelOn();
+  liveReports(profile, channel);
   if (!profile.wake || !profile.machine) return log('выключен (wake=false или нет machine в machine.toml)');
-  if (!(await channelOn())) return log('канал у claude не включён — события доставит `scripts/hydrate wait`');
+  if (!channel) return log('канал у claude не включён — события доставит `scripts/hydrate wait`');
   const dir = await INBOX(env);
   const tick = async () => {
     for (const e of await inbox(dir)) deliver(e);
@@ -206,6 +234,9 @@ async function waitOnce() {
   if (SEED) { await poll(profile.machine, env, profile.notify_url).catch(() => 0); process.exit(0); }
   const dir = await INBOX(env);
   const limit = Number(process.argv[process.argv.indexOf('--wait') + 1]) || 3600;
+  await mkdir(TMP, { recursive: true });
+  await writeFile(path.join(TMP, 'wait.pid'), String(process.pid));  // the board: the lead waits for events
+  process.on('exit', () => { try { unlinkSync(path.join(TMP, 'wait.pid')); } catch { /* gone */ } });
   const until = Date.now() + limit * 1000;
   for (;;) {
     const local = await inbox(dir);
@@ -260,7 +291,7 @@ function main() {
     } else if (msg.id !== undefined) {
       send({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: `method not found: ${msg.method}` } });
     }
-  }).on('close', () => process.exit(0));
+  }).on('close', () => Promise.race([report(true), new Promise((r) => setTimeout(r, 2000))]).then(() => process.exit(0)));
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) (CHECK ? check() : WAIT || SEED ? waitOnce() : main());
