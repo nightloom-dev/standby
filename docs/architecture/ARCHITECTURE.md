@@ -45,6 +45,7 @@ docs/                          A+B   spec/, architecture/ (this map + contracts/
 web ─────────► packages/api, packages/chain, packages/zone-proof
 server ──────► packages/api, packages/chain
   watch, feed ► quake          payout ► gaian          (adapters → pure core)
+  feed ► watch                 (the feed loader and the chain port live in watch)
 contracts/line ► share-split, zone-check, + client traits for quake-registry, Reflector, SAC
 packages/*, share-split, zone-check, quake-registry ► nothing in the repo
 ```

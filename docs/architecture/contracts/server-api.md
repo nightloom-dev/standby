@@ -10,7 +10,7 @@ Sources: SPEC §2, §3.3, AC-01, AC-08, AC-10 to AC-13, INV-3, INV-9 and the ARC
 - Decimal values from Gaian (`fiatAmount`, `exchangeRate`, `protocolFeeUsd`, `minimumFeeUsd`, `settlementAmount`) are decimal strings with the digits Gaian sent.
 - Transaction hashes are 64 lower-case hex characters. Times are Unix milliseconds as numbers.
 - `Share` here is the JSON form of the contract's `Share` (line.md §2): addresses and amounts as strings.
-- Every route is designed to answer in under 10 s (Vercel Hobby), except `/api/send`: Channels answers after the ledger closes, so the relay waits up to 30 s.
+- Every route is designed to answer in under 10 s (Vercel Hobby), except `/api/send` (Channels answers after the ledger closes, so the relay waits up to 30 s) and `/api/watch/tick` (each attestation waits for its ledger; a tick sends at most 4).
 - The server keeps no store. It derives state from the chain and from Gaian on each request.
 - `packages/api` exports one zod schema per type of §4, named after the type in camelCase with the suffix `Schema` (`payQuoteRequestSchema`), and the type itself under the name used here.
 
@@ -88,6 +88,7 @@ type FeedResponse = { quakes: FeedQuake[] };
 type TickResponse = {
   attested: { quakeId: string; feed: "usgs" | "emsc"; txHash: string }[];
   confirmed: string[];
+  failed: { quakeId: string; feed: "usgs" | "emsc"; message: string }[];
 };
 
 type RateResponse = { country: string; fiatCurrency: string; exchangeRate: string };
@@ -121,7 +122,8 @@ Field notes:
 - **`Health`**: `latestLedger` from Stellar RPC `getLatestLedger`; `line` and `quakeRegistry` are the contract ids of config.md; `settlementUsdc` is `usdc.balance(settlement)` in stroops (AC-13).
 - **`FeedReading`** holds the raw feed values, not the fixed-point ones, so the screen equals the feed JSON (AC-01). `place` is USGS `properties.place` or EMSC `properties.flynn_region`. `url` is the feed's event page. `author` and `sourceId` follow quake-registry.md §3.
 - **`FeedQuake`**: one entry per USGS M4.5+ event of the last `days` days; `quakeId` is the USGS id. `emsc` is present only when an EMSC event agrees with it within the tolerances of quake-registry.md §5 (the closest in time if several). `confirmed` is true when the registry's `get(quakeId)` returns a quake. `txHash` is the transaction that emitted `confirmed`; `null` if not confirmed or if the RPC no longer serves that event.
-- **`TickResponse`** lists what this tick attested and which quake ids it confirmed. A tick is safe to repeat: known readings are skipped and the contract ignores duplicates.
+- **`TickResponse`** lists what this tick attested, which quake ids it confirmed, and the attestations that failed (the tick goes on to the next quake). A tick is safe to repeat: known readings are skipped and the contract ignores duplicates. It sends at most 4 attestations, oldest first. With no `quake-registry` deployed the tick answers 502 `UPSTREAM`.
+- **Feeds.** USGS down → `/api/feed` answers 502 `UPSTREAM`. EMSC down → the USGS events are listed without `emsc`. EMSC is asked from magnitude 4.0, because it often rates an event a few tenths below USGS; the list itself stays USGS M4.5+. Both feed answers are cached for 60 s; on-chain state is never cached.
 - **`RateResponse`**: `exchangeRate` is Gaian's `/api/v2/exchange-rate` value for the country, fiat units per 1 USDC.
 - **`PayQuoteResponse`**: `quoteId`, `exchangeRate`, `protocolFeeUsd`, `minimumFeeUsd` and `settlementAmount` are Gaian's quote fields. `expiresAtMs` is the end of the quote's 120 s life. `beneficiaryName` is from Gaian `parseQr`. `amountStroops = settlementAmount × 10^7`, exact. `shares` is the result of simulating `line.preview(lineId, amountStroops)`.
 - **`PayOrderRequest.simulate`**: `"fail"` makes the server send Gaian's sandbox header `x-sandbox-outcome: fail` for this order (AC-10).

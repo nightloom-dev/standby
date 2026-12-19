@@ -102,8 +102,12 @@ const cases: [name: string, schema: ZodType, valid: unknown, invalid: unknown][]
   [
     "tickResponseSchema",
     api.tickResponseSchema,
-    { attested: [{ quakeId: usgs.sourceId, feed: "emsc", txHash }], confirmed: [usgs.sourceId] },
-    { attested: [{ quakeId: usgs.sourceId, feed: "jma", txHash }], confirmed: [] },
+    {
+      attested: [{ quakeId: usgs.sourceId, feed: "emsc", txHash }],
+      confirmed: [usgs.sourceId],
+      failed: [{ quakeId: "us7000wxyz", feed: "usgs", message: "attest timed out" }],
+    },
+    { attested: [{ quakeId: usgs.sourceId, feed: "jma", txHash }], confirmed: [], failed: [] },
   ],
   ["rateQuerySchema", api.rateQuerySchema, { country: "PH" }, { country: "PHL" }],
   [
