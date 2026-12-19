@@ -3,7 +3,7 @@
 import type { FeedQuake, Health } from "@standby/api";
 import { ArrowRight, Inbox, RefreshCw } from "lucide-react";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { type MapQuake, QuakeMap } from "../map/index.tsx";
+import { QuakeMap } from "../map/index.tsx";
 import { usePorts } from "../ports.ts";
 import { Link, useRouter } from "../router/index.tsx";
 import {
@@ -23,7 +23,7 @@ import {
   useNow,
   useToast,
 } from "../ui/index.ts";
-import { FeedList, statusOf } from "./FeedList.tsx";
+import { FeedList, markersOf } from "./FeedList.tsx";
 import { type Loaded, LoadError, useLoad } from "./load.tsx";
 import "./feed.css";
 
@@ -128,17 +128,7 @@ export function Feed({ health }: { health: Loaded<Health> }) {
   const select = (id: string | null): void => setQuery({ quake: id });
 
   // Memoized: the map redraws its source whenever this array changes.
-  const markers = useMemo<MapQuake[]>(
-    () =>
-      quakes.map((quake) => ({
-        id: quake.quakeId,
-        lat: quake.feeds.usgs.lat,
-        lon: quake.feeds.usgs.lon,
-        mag: quake.feeds.usgs.mag,
-        status: statusOf(quake),
-      })),
-    [quakes],
-  );
+  const markers = useMemo(() => markersOf(quakes), [quakes]);
   const windowMs = Number(days) * DAY_MS;
   const spikes: Spike[] = quakes.map((quake) => ({
     id: quake.quakeId,

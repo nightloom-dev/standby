@@ -15,7 +15,7 @@
     "typecheck": "tsc -p tsconfig.json && tsc -p web/tsconfig.json",
     "test": "vitest run --exclude 'e2e/**'",
     "test:e2e": "playwright test",
-    "lint:deps": "depcruise api packages server web --config .dependency-cruiser.cjs",
+    "lint:deps": "depcruise api packages server web --config .dependency-cruiser.cjs --exclude \"(^|/)dist/\"",
     "build": "npm run build -w web",
     "verify": "scripts/verify"
   },

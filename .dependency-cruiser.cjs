@@ -54,8 +54,6 @@ module.exports = {
   ],
   options: {
     doNotFollow: { path: "node_modules" },
-    // Build output (web/dist after `npm run build`) is not source: its chunks import each other.
-    exclude: { path: "(^|/)dist/" },
     // Type-only imports count as dependencies too.
     tsPreCompilationDeps: true,
     tsConfig: { fileName: "tsconfig.json" },

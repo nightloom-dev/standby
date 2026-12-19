@@ -1,28 +1,18 @@
 // Mom's setup, after her wallet: her home on this phone, a line from the family, and the home
 // linked to that line. Coordinates and salt stay on the device; only the commitment is sent.
 import type { FeedQuake } from "@standby/api";
-import { Copy, Link2, MapPin, Users } from "lucide-react";
+import { Link2, MapPin, Users } from "lucide-react";
 import { type FormEvent, useMemo, useState } from "react";
-import { type MapQuake, QuakeMap } from "../map/index.tsx";
+import { QuakeMap } from "../map/index.tsx";
 import { type Home, usePorts, type Wallet } from "../ports.ts";
 import { useRouter } from "../router/index.tsx";
 import { Button, Card, Field, StepTitle, useToast } from "../ui/index.ts";
-import { statusOf } from "./FeedList.tsx";
+import { markersOf } from "./FeedList.tsx";
 import { ActionError, useAction } from "./load.tsx";
-import { SignedInAs } from "./session.tsx";
+import { CopyLink, SignedInAs } from "./session.tsx";
 
 /** The radius drawn while mom picks a home before any line says its own. */
 const DEFAULT_RADIUS_KM = 100;
-
-export function markersOf(feed: FeedQuake[]): MapQuake[] {
-  return feed.map((quake) => ({
-    id: quake.quakeId,
-    lat: quake.feeds.usgs.lat,
-    lon: quake.feeds.usgs.lon,
-    mag: quake.feeds.usgs.mag,
-    status: statusOf(quake),
-  }));
-}
 
 /** Degrees as typed ("6.1164") in microdegrees, or null outside ±`limit` or with more than six decimals. */
 function microdegrees(text: string, limit: number): number | null {
@@ -106,14 +96,7 @@ export function HomeStep({ feed, radiusKm, onSaved }: { feed: FeedQuake[]; radiu
 
 export function NoLine({ wallet }: { wallet: Wallet }) {
   const { href } = useRouter();
-  const toast = useToast();
   const link = new URL(href({ name: "newLine" }, { recipient: wallet.address }), window.location.origin).href;
-  const copy = (): void => {
-    navigator.clipboard.writeText(link).then(
-      () => toast({ tone: "ok", title: "Link copied", body: "Send it to your family." }),
-      () => toast({ tone: "warn", title: "Copying is blocked here", body: "Select the link and copy it by hand." }),
-    );
-  };
   return (
     <Card className="step">
       <span className="step__icon" aria-hidden="true">
@@ -124,13 +107,7 @@ export function NoLine({ wallet }: { wallet: Wallet }) {
         Send this link to your family. One of them opens a line for your wallet; the others join it, each with a cap
         in their own currency.
       </p>
-      <div className="copy-link">
-        <span className="mono">{link}</span>
-        <Button small onClick={copy}>
-          <Copy size={14} aria-hidden="true" />
-          Copy link
-        </Button>
-      </div>
+      <CopyLink link={link} copied={{ tone: "ok", title: "Link copied", body: "Send it to your family." }} />
       <SignedInAs wallet={wallet} />
     </Card>
   );

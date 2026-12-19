@@ -39,9 +39,7 @@ export type Option<T extends string> = { value: T; label: string; count?: number
 /** Arrow keys move along the row and choose, as in a native tab list or radio group. */
 function onArrowKeys<T extends string>(
   event: KeyboardEvent<HTMLButtonElement>,
-  items: Option<T>[],
-  value: T,
-  onChange: (value: T) => void,
+  { items, value, onChange }: Pick<OptionsProps<T>, "items" | "value" | "onChange">,
 ): void {
   const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
   if (step === 0) return;
@@ -63,22 +61,29 @@ type OptionsProps<T extends string> = {
   label: string;
 };
 
+/** What each button of an option row shares: one tab stop for the row, click and arrow keys. */
+function optionButton<T extends string>(item: Option<T>, row: OptionsProps<T>) {
+  return {
+    type: "button" as const,
+    className: "option",
+    tabIndex: item.value === row.value ? 0 : -1,
+    onClick: () => row.onChange(item.value),
+    onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => onArrowKeys(event, row),
+  };
+}
+
 /** Tabs own panels: pair each with a `TabPanel` that has the same `name`. */
-export function Tabs<T extends string>({ items, value, onChange, label, name }: OptionsProps<T> & { name: string }) {
+export function Tabs<T extends string>({ name, ...row }: OptionsProps<T> & { name: string }) {
   return (
-    <div className="options options--tabs" role="tablist" aria-label={label}>
-      {items.map((item) => (
+    <div className="options options--tabs" role="tablist" aria-label={row.label}>
+      {row.items.map((item) => (
         <button
           key={item.value}
-          type="button"
+          {...optionButton(item, row)}
           role="tab"
-          className="option"
           id={`${name}-tab-${item.value}`}
           aria-controls={`${name}-panel-${item.value}`}
-          aria-selected={item.value === value}
-          tabIndex={item.value === value ? 0 : -1}
-          onClick={() => onChange(item.value)}
-          onKeyDown={(event) => onArrowKeys(event, items, value, onChange)}
+          aria-selected={item.value === row.value}
         >
           {item.label}
           {item.count === undefined ? null : <span className="option__count">{item.count}</span>}
@@ -97,20 +102,11 @@ export function TabPanel({ name, value, children }: { name: string; value: strin
 }
 
 /** A filter with a few exclusive values, in one pill. */
-export function Segments<T extends string>({ items, value, onChange, label }: OptionsProps<T>) {
+export function Segments<T extends string>(row: OptionsProps<T>) {
   return (
-    <div className="options options--segments" role="radiogroup" aria-label={label}>
-      {items.map((item) => (
-        <button
-          key={item.value}
-          type="button"
-          role="radio"
-          className="option"
-          aria-checked={item.value === value}
-          tabIndex={item.value === value ? 0 : -1}
-          onClick={() => onChange(item.value)}
-          onKeyDown={(event) => onArrowKeys(event, items, value, onChange)}
-        >
+    <div className="options options--segments" role="radiogroup" aria-label={row.label}>
+      {row.items.map((item) => (
+        <button key={item.value} {...optionButton(item, row)} role="radio" aria-checked={item.value === row.value}>
           {item.label}
         </button>
       ))}

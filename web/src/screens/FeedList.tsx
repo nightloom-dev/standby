@@ -2,9 +2,20 @@
 // Sarangani · USGS ✓ EMSC ✓ on-chain ✓". Opened, it shows both readings as the feeds sent them.
 import type { FeedQuake, FeedReading } from "@standby/api";
 import { ArrowUpRight, Check, ChevronDown, Clock, Minus } from "lucide-react";
-import { type QuakeStatus, STATUS_LABEL } from "../map/index.tsx";
+import { type MapQuake, type QuakeStatus, STATUS_LABEL } from "../map/index.tsx";
 import { TxLink } from "../receipts/index.tsx";
 import { Chip, formatClock, formatMoment, formatRelative } from "../ui/index.ts";
+
+/** The feed as map markers, placed by the USGS reading. */
+export function markersOf(feed: FeedQuake[]): MapQuake[] {
+  return feed.map((quake) => ({
+    id: quake.quakeId,
+    lat: quake.feeds.usgs.lat,
+    lon: quake.feeds.usgs.lon,
+    mag: quake.feeds.usgs.mag,
+    status: statusOf(quake),
+  }));
+}
 
 export function statusOf(quake: FeedQuake): QuakeStatus {
   if (quake.onchain.confirmed) return "confirmed";

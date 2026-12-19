@@ -1,10 +1,10 @@
 // Who signs on this device: the passkey wallet of this browser, restored without a prompt, or a
 // card that creates one or connects an existing passkey. Mom, Join and NewLine all start here.
-import { Fingerprint, KeyRound } from "lucide-react";
+import { Copy, Fingerprint, KeyRound } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { PortError, usePorts, type Wallet } from "../ports.ts";
 import { AddressLink } from "../receipts/index.tsx";
-import { Button, Card, StepTitle } from "../ui/index.ts";
+import { Button, Card, StepTitle, type Toast, useToast } from "../ui/index.ts";
 import { ActionError, type Loaded, useAction, useLoad } from "./load.tsx";
 
 /** This browser's wallet: null when there is none yet. */
@@ -74,5 +74,25 @@ export function SignedInAs({ wallet, names }: { wallet: Wallet; names?: Record<s
     <p className="signed-in">
       <span className="faint">Signing as</span> <AddressLink address={wallet.address} names={names} />
     </p>
+  );
+}
+
+/** A link to send the family, with a button that copies it and says so in `copied`. */
+export function CopyLink({ link, copied }: { link: string; copied: Toast }) {
+  const toast = useToast();
+  const copy = (): void => {
+    navigator.clipboard.writeText(link).then(
+      () => toast(copied),
+      () => toast({ tone: "warn", title: "Copying is blocked here", body: "Select the link and copy it by hand." }),
+    );
+  };
+  return (
+    <div className="copy-link">
+      <span className="mono">{link}</span>
+      <Button small onClick={copy}>
+        <Copy size={14} aria-hidden="true" />
+        Copy link
+      </Button>
+    </div>
   );
 }

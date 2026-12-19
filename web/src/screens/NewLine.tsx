@@ -1,14 +1,14 @@
 // `/family/new`: one sibling opens a line for a parent's wallet and sets the rule; the others
 // join with the link it gives. `?recipient=` comes from mom's "no line yet" link.
-import { ArrowRight, Copy, Fingerprint, Plus } from "lucide-react";
+import { ArrowRight, Fingerprint, Plus } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { parseUnits } from "../amounts/index.ts";
 import { PortError, type Rule, usePorts } from "../ports.ts";
 import { TxLink } from "../receipts/index.tsx";
 import { Link, useRouter } from "../router/index.tsx";
-import { Busy, Button, buttonClass, Card, Checkbox, Field, Skeleton, StepTitle, useToast } from "../ui/index.ts";
+import { Busy, Button, buttonClass, Card, Checkbox, Field, Skeleton, StepTitle } from "../ui/index.ts";
 import { ActionError, LoadError, useAction } from "./load.tsx";
-import { SignedInAs, useSession, WalletStep } from "./session.tsx";
+import { CopyLink, SignedInAs, useSession, WalletStep } from "./session.tsx";
 
 const DAY_S = 86_400;
 /** AC-05: a line counts events of the last seven days at most. */
@@ -112,15 +112,8 @@ function CreateForm({ onCreated }: { onCreated: (created: Created) => void }) {
 
 function CreatedCard({ done }: { done: Created }) {
   const { href } = useRouter();
-  const toast = useToast();
   const { lineId } = done;
   const link = new URL(href({ name: "join", lineId }), window.location.origin).href;
-  const copy = (): void => {
-    navigator.clipboard.writeText(link).then(
-      () => toast({ tone: "ok", title: "Join link copied" }),
-      () => toast({ tone: "warn", title: "Copying is blocked here", body: "Select the link and copy it by hand." }),
-    );
-  };
   return (
     <Card className="step">
       <StepTitle>Line #{lineId} is on testnet</StepTitle>
@@ -128,13 +121,7 @@ function CreatedCard({ done }: { done: Created }) {
         Created in <TxLink hash={done.txHash} label="Create transaction" />. Send the family this link: each of them
         joins with a cap in their own currency, and you join too.
       </p>
-      <div className="copy-link">
-        <span className="mono">{link}</span>
-        <Button small onClick={copy}>
-          <Copy size={14} aria-hidden="true" />
-          Copy link
-        </Button>
-      </div>
+      <CopyLink link={link} copied={{ tone: "ok", title: "Join link copied" }} />
       <div className="step__actions">
         <Link className={buttonClass("primary")} href={href({ name: "join", lineId })}>
           Join it yourself
