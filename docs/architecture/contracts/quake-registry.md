@@ -65,7 +65,7 @@ fn readings(env: Env, quake_id: String) -> Vec<Reading>;
   2. `watcher` is not a key of `watchers` → `UnknownWatcher`.
   3. `reading.feed` is not the feed registered for this watcher → `WrongFeed`.
   4. A reading of this feed is already stored under `reading.quake_id` → return `Ok`. Nothing is written and no event is emitted. The first reading wins.
-  5. Feed `usgs`: store the reading as the primary. Any other feed: no primary is stored under `reading.quake_id` → `NoPrimary`; the reading does not agree with the primary (§5) → `Disagree`; otherwise store it.
+  5. Feed `usgs`: store the reading as the primary. Any other feed: no primary is stored under `reading.quake_id` → `NoPrimary`; the reading does not agree with the primary (§5), or its `source_id` is stored under another `quake_id` (`Source`, §8) → `Disagree`; otherwise store it and `Source(source_id) = quake_id`.
   6. Emit `attested`.
   7. If the number of stored readings for this id is now `≥ threshold` and no `Quake` is stored: store `Quake` copied from the primary and emit `confirmed`.
 - **`get`** returns the `Quake` only if it is confirmed; otherwise `None`. An unknown id gives `None`.
@@ -98,7 +98,7 @@ A non-USGS reading `r` agrees with the primary USGS reading `p` when all four ho
 | 1 | `UnknownWatcher` | `attest` | `watcher` is not in the watcher set. |
 | 2 | `WrongFeed` | `attest` | `reading.feed` is not this watcher's own feed. |
 | 3 | `NoPrimary` | `attest` | A non-USGS reading names a `quake_id` that has no USGS reading yet. |
-| 4 | `Disagree` | `attest` | A non-USGS reading is outside a tolerance of §5. |
+| 4 | `Disagree` | `attest` | A non-USGS reading is outside a tolerance of §5, or its `source_id` already backs another `quake_id` (ADR-0003). |
 
 ## 7. Events
 
@@ -120,6 +120,7 @@ The hash of the transaction that emitted `confirmed` is the `txHash` shown by `G
 | `Threshold` | instance | `u32` |
 | `Readings(String)` | persistent | `Vec<Reading>` for one `quake_id`, the primary first |
 | `Quake(String)` | persistent | `Quake`, present only when confirmed |
+| `Source(String)` | persistent | the `quake_id` a non-USGS `source_id` backs (ADR-0003) |
 
 Every write extends the entry it touched and the instance to at least 30 days. A quake matters to `line` for `max_age_secs` (7 days).
 
@@ -146,6 +147,7 @@ Every write extends the entry it touched and the instance to at least 30 days. A
 10. The longitude difference has no antimeridian wrap, the same as the radius check.
 11. `admin` is stored and no function uses it. The watcher set and the threshold cannot change after deploy.
 12. Storage keys and the 30-day extension of §8.
+13. One non-USGS feed event backs one quake only: the same `source_id` under a second `quake_id` is `Disagree` (ADR-0003).
 
 ## Open questions
 
