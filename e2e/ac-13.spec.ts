@@ -17,6 +17,8 @@ const BASE_URL = process.env.BASE_URL;
 const QR = process.env.QR ?? "";
 test.skip(!process.env.LIVE || !BASE_URL, "the production path: run with LIVE=1 and BASE_URL");
 test.use({ baseURL: BASE_URL });
+// In order: a failed health check stops the run before any sandbox order is spent.
+test.describe.configure({ mode: "serial" });
 
 const CONTRACT = /^C[A-Z2-7]{55}$/;
 const EXPLORER_TX = /^https:\/\/stellar\.expert\/explorer\/testnet\/tx\/[0-9a-f]{64}$/;

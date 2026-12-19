@@ -21,8 +21,11 @@ export async function open(page: Page, path: string): Promise<void> {
   await page.goto(`/preview${path}`);
 }
 
+/** Every map frame on the page has drawn or given up. MapLibre is a lazy chunk, so a frame can still be empty. */
 export async function mapsDrawn(page: Page): Promise<void> {
-  for (const map of await page.locator(".map__canvas").all()) await expect(map).not.toHaveAttribute("data-state", "loading");
+  for (const frame of await page.locator(".map__frame").all()) {
+    await expect(frame.locator(".map__canvas")).toHaveAttribute("data-state", /^(ready|failed)$/);
+  }
 }
 
 /** AC-14: axe finds no serious or critical violation on the page as it stands. */
