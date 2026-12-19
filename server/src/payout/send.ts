@@ -1,0 +1,45 @@
+// POST /api/pay/send, server-api.md §7 step 5: the order, the spend checks, the XDR checks, then
+// sign and submit, then Gaian's verify. The key is used only after every check passed (INV-9).
+import type { PaySendRequest, PaySendResponse } from "../../../packages/api/src/index.ts";
+import type { Flow, GaianPort } from "./deps.ts";
+import { orNotFound, orUpstream, PayoutError } from "./errors.ts";
+import { checkSpend } from "./spend.ts";
+import { orderLabel, orderState } from "./status.ts";
+import { checkPaymentXdr } from "./xdr.ts";
+
+/** 5. Gaian checks the deposit. Status 0 means "not seen yet": the web repeats the request. */
+async function verify(gaian: GaianPort, orderId: string, hash: string): Promise<PaySendResponse> {
+  const { status } = await gaian.verifyOrder(orderId, hash);
+  return { paymentTxHash: hash, verify: { status } };
+}
+
+export async function paySend(flow: Flow, { orderId, spendTxHash }: PaySendRequest): Promise<PaySendResponse> {
+  const { gaian, chain, payments, sign, terms, nowMs } = flow;
+
+  // 1. The order. Its payment fields come from Gaian again: the server kept nothing.
+  const order = await gaian.order(orderId).catch(orNotFound("order"));
+
+  // A repeat. Gaian's transaction has a fixed hash: if it is in a ledger, an earlier request paid,
+  // whatever the spend has become since (settled, say). Nothing is signed; Gaian verifies it.
+  const checked = checkPaymentXdr(order, terms, nowMs);
+  const onChain = checked.ok ? await payments.status(checked.payment.hash).catch(orUpstream("Stellar RPC getTransaction")) : null;
+  if (checked.ok && onChain === "SUCCESS") return verify(gaian, orderId, checked.payment.hash);
+
+  // 2. The spend on-chain is this order's spend, in full, still pending, and the one step 6 settles.
+  const spend = await checkSpend(chain, terms, spendTxHash, order).catch(orUpstream("Reading the spend"));
+  if (!spend.ok) throw new PayoutError("SPEND_MISMATCH", spend.reason);
+
+  // 3. Gaian's transaction is exactly this order's payment.
+  if (!checked.ok) throw new PayoutError("XDR_MISMATCH", checked.reason);
+  const { payment } = checked;
+
+  // 4. Sign and submit, only for an order Gaian still waits on and a transaction that can still land.
+  if (onChain === "FAILED") throw new PayoutError("UPSTREAM", "The payment transaction failed on-chain and cannot land again");
+  if (orderState(order) !== "open") {
+    throw new PayoutError("CONFLICT", `The Gaian order is ${order.status} ${orderLabel(order)}, not waiting for a deposit: nothing is signed`);
+  }
+  if (payment.expiresAtS * 1000 <= nowMs) throw new PayoutError("XDR_MISMATCH", "Gaian's transaction has expired: nothing is signed");
+  const result = await payments.submit(sign(payment, terms.settlement), payment.hash).catch(orUpstream("Submitting the payment"));
+  if (result !== "SUCCESS") throw new PayoutError("UPSTREAM", "The payment transaction failed on-chain and cannot land again");
+  return verify(gaian, orderId, payment.hash);
+}
