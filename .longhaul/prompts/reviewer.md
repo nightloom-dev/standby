@@ -29,7 +29,8 @@
 scripts/hydrate verdict <id> approve <sha> < /dev/null
 scripts/hydrate verdict <id> reject <sha> <<'EOF'
 - <пункт>: <файл:строка> — <что не так и как исправить>
-- хвост: <что сделать отдельной задачей — станет задачей review-tail с discovered-from>
+- хвост: <что сделать отдельной задачей — станет задачей review-tail с discovered-from; уже заведённый
+  хвост не повторяй строкой «хвост:» — строка с id задачи или «уже заведён» задачу не создаёт>
 - не проверено: <что>
 EOF
 ```

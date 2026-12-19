@@ -1,6 +1,6 @@
 ---
 name: worker
-description: Воркер Longhaul — делает ровно одну задачу из bd в своей git worktree на ветке <модуль>/<id> и возвращает краткий отчёт лиду. Вызывать из скилла take-task с id задачи.
+description: Воркер Longhaul — делает ровно одну задачу из bd в своей git worktree на ветке <модуль>/<id> и возвращает краткий отчёт лиду. Запускает диспетчер (`claude -p --agent worker`) с id задачи; вручную — скилл take-task.
 tools: Bash, Read, Edit, Write, Grep, Glob
 isolation: worktree
 model: sonnet

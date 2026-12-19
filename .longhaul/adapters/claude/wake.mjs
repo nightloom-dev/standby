@@ -176,9 +176,20 @@ async function setup() {
   return { profile, env };
 }
 
+// Without the channel flag the harness drops channel notifications (desktop app, plain `claude`): taking
+// local events out of the inbox here would lose them — `hydrate wait` delivers them instead.
+// ponytail: the flag is read from the parent's command line; if a harness starts MCP servers through a wrapper,
+// set LONGHAUL_WAKE_CHANNEL=1 in the server's env.
+async function channelOn() {
+  if (process.env.LONGHAUL_WAKE_CHANNEL) return process.env.LONGHAUL_WAKE_CHANNEL === '1';
+  const parent = await sh('ps', ['-o', 'args=', '-p', String(process.ppid)]).catch(() => '');
+  return /--(dangerously-load-development-)?channels\b/.test(parent);
+}
+
 async function start() {
   const { profile, env } = await setup();
   if (!profile.wake || !profile.machine) return log('выключен (wake=false или нет machine в machine.toml)');
+  if (!(await channelOn())) return log('канал у claude не включён — события доставит `scripts/hydrate wait`');
   const dir = await INBOX(env);
   const tick = async () => {
     for (const e of await inbox(dir)) deliver(e);

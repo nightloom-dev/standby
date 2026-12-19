@@ -12,7 +12,8 @@ an empty queue (plan the next milestone). Messages from the neighbour and people
 Slots = max_workers of machine.toml (workers + reviewers). Settings: [dispatch] in machine.toml
 (permission_mode, interval, worker_timeout, reviewer_timeout); models — [models]. It takes only tasks with
 `machine:<this>` and `module:<m>`, not decision; it keeps its own (metadata dispatch=1) and leaves the rest to
-the lead. Runs: .longhaul/tmp/dispatch/<id>.<role>.<n>.json (claude JSON with usage → `longhaul stats`).
+the lead (dispatch=0 on an open task: the lead keeps it). A bd error postpones the decision to the next pass.
+Runs: .longhaul/tmp/dispatch/<id>.<role>.<n>.json (claude JSON with usage → `longhaul stats`).
 """
 import fcntl
 import importlib.machinery
@@ -31,6 +32,7 @@ from lhlib import (ROOT, bd_json, bd_run, ci_state, common_dir, git, load_profil
 DIR = ROOT / ".longhaul" / "tmp" / "dispatch"
 STATE = DIR / "state.json"
 LLM = ("worker", "reviewer")
+LATER = "later"  # after_*: bd did not answer — keep the job, decide on the next pass
 PROCS = {}  # task id -> Popen (this process's children)
 hydrate = importlib.machinery.SourceFileLoader("hydrate", str(ROOT / "scripts" / "hydrate")).load_module()
 
@@ -62,7 +64,8 @@ def tell(st, key, text):
 
 def hand_off(p, st, tid, why, text):
     """The task goes to the lead: the dispatcher leaves it (dispatch=1 gives it back)."""
-    bd_run(p, ["update", tid, "--set-metadata", "dispatch=0"], tries=1)
+    if bd_run(p, ["update", tid, "--set-metadata", "dispatch=0"])[0] != 0:
+        st.setdefault("off", {})[tid] = int(time.time())  # not resumed; fill() writes dispatch=0 again
     notify_lead(f"Диспетчер: {text}\n(задача у лида; вернуть диспетчеру: `scripts/bd update {tid} --set-metadata dispatch=1`)")
     log(f"→ лиду ({why}): {text}")
 
@@ -101,10 +104,12 @@ def start(p, st, tid, role, wt, extra=""):
         else:
             prompt = (f"Задача {tid}. Первая команда: `scripts/hydrate worker {tid}` — пакет задачи, работай по нему. "
                       f"{extra} Отчёт ≤5 строк, подробности — `scripts/bd comment {tid}`.")
+        # --strict-mcp-config: no MCP servers from .mcp.json — the worktree's longhaul-wake would take the lead's
+        # events out of the inbox and poll bd every 20 s from each of up to 12 agents
         cmd = ["claude", "-p", "--agent", role, "--model", model, "--permission-mode",
-               d["permission_mode"], "--output-format", "json", prompt]
-    proc = subprocess.Popen(cmd, cwd=wt, stdin=subprocess.DEVNULL, stdout=out.open("w"),
-                            stderr=(DIR / f"{tid}.{role}.{n}.err").open("w"), start_new_session=True,
+               d["permission_mode"], "--strict-mcp-config", "--output-format", "json", prompt]
+    err = subprocess.STDOUT if role == "land" else (DIR / f"{tid}.{role}.{n}.err").open("w")  # land: why — to the log
+    proc = subprocess.Popen(cmd, cwd=wt, stdin=subprocess.DEVNULL, stdout=out.open("w"), stderr=err, start_new_session=True,
                             env=dict(os.environ, LONGHAUL_ROLE=role))
     PROCS[tid] = proc
     t = task(p, tid)
@@ -112,6 +117,7 @@ def start(p, st, tid, role, wt, extra=""):
                        "head": git("-C", str(wt), "rev-parse", "HEAD"),
                        "rejects": int(meta_of(t).get("review_rejects") or 0)}
     log(f"{tid}: {role} #{n} запущен" + (f" ({extra.strip()[:60]})" if extra else ""))
+    save(st)
 
 
 def result(job):
@@ -127,11 +133,13 @@ def said(job):
 
 def after_worker(p, st, tid, job):
     t = task(p, tid)
+    deps, err = bd_json(p, "dep", "list", tid)  # the worker's decision blocks its task (`--deps blocks:<id>`)
+    if not t or err:
+        return LATER
     meta = meta_of(t)
     wt, branch = job["wt"], meta.get("branch")
-    dec, _ = bd_json(p, "list", "-t", "decision", "--status", "open", "--label", f"machine:{p['machine']}", "-n", "0")
-    new = [d["id"] for d in dec or [] if hydrate.hours_since(d.get("created_at")) * 3600 < time.time() - job["started"] + 60]
-    if new or t.get("status") not in ("in_progress", "open"):
+    new = [d["id"] for d in deps or [] if d.get("issue_type") == "decision" and d.get("status") != "closed"]
+    if new or t.get("status") not in ("in_progress", "open", "approved"):  # approved: rebase after a land conflict
         return hand_off(p, st, tid, "stopped", f"воркер {tid} остановился" + (f": decision {', '.join(new)}" if new else
                         f", статус {t.get('status')}") + f" — «{said(job)}»")
     if git("-C", wt, "rev-list", "--count", "origin/main..HEAD") in ("", "0"):
@@ -174,7 +182,10 @@ def after_ci(p, st, tid, job):
 
 
 def after_reviewer(p, st, tid, job):
-    meta = meta_of(task(p, tid))
+    t = task(p, tid)
+    if not t:
+        return LATER
+    meta = meta_of(t)
     fresh = meta.get("review_sha") == job["head"]
     rejects = int(meta.get("review_rejects") or 0)
     if fresh and meta.get("review") == "approved":
@@ -194,6 +205,11 @@ def after_land(p, st, tid, job):
     if "✓ PR" in out:
         return log(f"{tid}: посажена")
     wt = ROOT / ".longhaul" / "tmp" / f"wt-{tid}"
+    if ("патч изменился" in out or "ревью не на этот коммит" in out) and wt.is_dir() \
+            and st["runs"].get(f"{tid}.reviewer", 0) < 4:
+        return start(p, st, tid, "reviewer", wt)  # the branch moved after the approve (rebase, conflict fix)
+    if "отстала от main" in out and st["runs"].get(f"{tid}.land", 0) < 3:
+        return start(p, st, tid, "land", ROOT)
     if "конфликтует" in out and wt.is_dir() and st["runs"].get(f"{tid}.worker", 0) < 4:
         return start(p, st, tid, "worker", wt, "PR конфликтует с main: `git fetch origin main && git rebase "
                      "origin/main`, разреши конфликты, verify, коммит.")
@@ -222,12 +238,21 @@ def fill(p, st):
     mine, err = bd_json(p, "list", "--label", f"machine:{m}", "-n", "0")
     if err:
         return log(f"bd: {err}")
-    own = [i for i in mine if meta_of(i).get("dispatch") in ("1", 1) and i["id"] not in st["jobs"]]
+    off = st.setdefault("off", {})
+    for tid in list(off):
+        if bd_run(p, ["update", tid, "--set-metadata", "dispatch=0"])[0] == 0:
+            off.pop(tid)
+    own = [i for i in mine if meta_of(i).get("dispatch") in ("1", 1) and i["id"] not in st["jobs"] and i["id"] not in off]
+    lead = {i["id"] for i in mine if meta_of(i).get("dispatch") in ("0", 0)}
     # an interrupted cycle first (dispatcher restart): approved → land, review → reviewer, in_progress → worker
     for status, role in (("approved", "land"), ("review", "reviewer"), ("in_progress", "worker")):
         for t in [i for i in own if i.get("status") == status]:
             if role in LLM and free <= 0:
                 return
+            if role == "worker":  # a blocker (`blocked-by`) still open: the worker would only stop again
+                deps, err = bd_json(p, "dep", "list", t["id"])
+                if err or any(d.get("dependency_type") == "blocks" and d.get("status") != "closed" for d in deps):
+                    continue
             wt, err = (ROOT, "") if role == "land" else worktree_for(p, t)
             if not wt:
                 hand_off(p, st, t["id"], "wt", f"{t['id']}: не восстановил worktree — {err}")
@@ -235,19 +260,26 @@ def fill(p, st):
             start(p, st, t["id"], role, wt, "Продолжи: работа в этой worktree уже начата." if role == "worker" else "")
             free -= role in LLM
     ready, _ = bd_json(p, "ready", "--label", f"machine:{m}", "--exclude-type", "epic,gate,message,decision", "-n", "0")
-    ready = [t for t in ready or [] if any(l.startswith("module:") for l in t.get("labels") or [])]
+    ready = [t for t in ready or [] if any(l.startswith("module:") for l in t.get("labels") or []) and t["id"] not in lead]
     ready.sort(key=lambda i: (i.get("priority", 2), -(i.get("dependent_count") or 0)))
+    actor = os.environ.get("BEADS_ACTOR") or m
     for t in ready:
         if free <= 0:
             break
-        rc, out = bd_run(p, ["update", t["id"], "--claim"], tries=1)
+        if "review-tail" in (t.get("labels") or []):  # the tail edits code of its task: wait until that one lands
+            deps, err = bd_json(p, "dep", "list", t["id"])
+            if err or any(d.get("dependency_type") == "discovered-from" and d.get("status") != "closed" for d in deps):
+                continue
+        # not --claim: it passes silently for the same actor, and the lead (same actor) may be taking the task now
+        rc, out = bd_run(p, ["update", t["id"], "--status", "in_progress", "--assignee", actor, "--if-status", "open",
+                             "--set-metadata", "dispatch=1"], tries=1)
         if rc != 0:
             continue
         wt, branch = worktree_for(p, t)
         if not wt:
             hand_off(p, st, t["id"], "wt", f"{t['id']}: не создал worktree — {branch}")
             continue
-        bd_run(p, ["update", t["id"], "--set-metadata", f"branch={branch}", "--set-metadata", "dispatch=1"], tries=1)
+        bd_run(p, ["update", t["id"], "--set-metadata", f"branch={branch}"], tries=1)
         start(p, st, t["id"], "worker", wt)
         free -= 1
     if not st["jobs"] and not ready and not [i for i in mine if i.get("issue_type") not in ("epic", "gate", "message")]:
@@ -259,7 +291,7 @@ def tick(p, st, last_status):
         if job["role"] == "ci":
             after_ci(p, st, tid, job)
             continue
-        if alive(tid, job):
+        if not job.get("ended") and alive(tid, job):
             limit = int(p["dispatch"].get(f"{job['role']}_timeout") or 7200)
             if time.time() - job["started"] > limit:
                 log(f"{tid}: {job['role']} дольше {limit} с — останавливаю")
@@ -271,14 +303,13 @@ def tick(p, st, last_status):
         PROCS.pop(tid, None)
         st["jobs"].pop(tid)
         res = result(job) if job["role"] in LLM else {}
-        log(f"{tid}: {job['role']} завершён" + (f" (ходов {res.get('num_turns', '?')}, ${res.get('total_cost_usd') or 0:.2f})"
-                                                 if res else ""))
-        if job["role"] == "worker":
-            after_worker(p, st, tid, job)
-        elif job["role"] == "reviewer":
-            after_reviewer(p, st, tid, job)
-        else:
-            after_land(p, st, tid, job)
+        if not job.get("ended"):
+            log(f"{tid}: {job['role']} завершён" + (f" (ходов {res.get('num_turns', '?')}, "
+                                                     f"${res.get('total_cost_usd') or 0:.2f})" if res else ""))
+        after = {"worker": after_worker, "reviewer": after_reviewer}.get(job["role"], after_land)
+        if after(p, st, tid, job) == LATER:
+            st["jobs"][tid] = dict(job, ended=True)
+            log(f"{tid}: bd не ответил — разберу на следующем проходе")
         save(st)
     if time.time() - last_status > 600:  # heartbeat of running tasks, escalations, merged PRs → closed
         hydrate.sync(p)

@@ -1,4 +1,5 @@
 """Shared helpers for scripts/hydrate, scripts/verify and Longhaul hooks. Stdlib only, Python 3.11+."""
+import fcntl
 import json
 import os
 import re
@@ -124,6 +125,20 @@ def common_dir():
     """Git dir shared by all worktrees of the repo (evidence and locks live there)."""
     d = git("rev-parse", "--path-format=absolute", "--git-common-dir")
     return Path(d) if d else ROOT / ".git"
+
+
+def dispatcher_running():
+    """True if `scripts/dispatch` holds its lock in this repo (any worktree)."""
+    f = common_dir() / "longhaul" / "dispatch.lock"
+    if not f.is_file():
+        return False
+    with open(f, "a") as fh:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        fcntl.flock(fh, fcntl.LOCK_UN)
+    return False
 
 
 def project_conf():
