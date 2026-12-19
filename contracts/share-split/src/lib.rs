@@ -146,9 +146,9 @@ mod test {
 
     #[test]
     fn cascading_pins() {
-        // payer 1 pinned first, then payer 2 once the shortfall moves to it
-        let o = run(100, &[1, 1, 1], &[10, 20, 1000]).unwrap();
-        assert_eq!(amounts(&o), [10, 20, 70]);
+        // round 1 (33/33/33) pins payer 1; round 2 (45/45) then pins payer 2
+        let o = run(100, &[1, 1, 1], &[10, 40, 1000]).unwrap();
+        assert_eq!(amounts(&o), [10, 40, 50]);
     }
 
     #[test]
@@ -160,14 +160,13 @@ mod test {
                 [amount / 3 + 1, amount / 3 + 1, amount / 3 + 1],
                 [0, amount, 0],
             ] {
-                if let Ok(o) = run(amount, &[3333, 3333, 3334], &rooms) {
-                    assert_eq!(o.iter().map(|s| s.amount).sum::<i128>(), amount);
-                    assert_eq!(o.iter().map(|s| s.fair).sum::<i128>(), amount);
-                    assert!(o
-                        .iter()
-                        .zip(rooms)
-                        .all(|(s, r)| 0 <= s.amount && s.amount <= r));
-                }
+                let o = run(amount, &[3333, 3333, 3334], &rooms).unwrap();
+                assert_eq!(o.iter().map(|s| s.amount).sum::<i128>(), amount);
+                assert_eq!(o.iter().map(|s| s.fair).sum::<i128>(), amount);
+                assert!(o
+                    .iter()
+                    .zip(rooms)
+                    .all(|(s, r)| 0 <= s.amount && s.amount <= r));
             }
         }
     }
