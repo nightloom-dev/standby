@@ -130,7 +130,7 @@ Field notes:
 
 ## 5. `/api/rpc`: method allow-list
 
-- The body is one JSON-RPC 2.0 request object. An array (batch) or a body that is not a JSON-RPC request is answered with HTTP 400 and JSON-RPC error `-32600`.
+- The body is one JSON-RPC 2.0 request object. An array (batch) or a body that is not a JSON-RPC request is answered with HTTP 400 and JSON-RPC error `-32600`; a body that is not JSON at all, with HTTP 400 and `-32700`.
 - Allowed methods, read and simulate only: `getHealth`, `getNetwork`, `getLatestLedger`, `getVersionInfo`, `getFeeStats`, `getLedgerEntries`, `getLedgers`, `getEvents`, `getTransaction`, `getTransactions`, `simulateTransaction`.
 - Any other method, `sendTransaction` included, is not forwarded. The answer is HTTP 403 with `{ "jsonrpc": "2.0", "id": <id>, "error": { "code": -32601, "message": "Method not allowed: <method>" } }`: a refused write shows as a failed request in the network log.
 - An allowed request is forwarded to `STELLAR_RPC_URL` and the upstream JSON-RPC answer comes back with HTTP 200. An upstream failure (not 2xx, timeout, not JSON) is HTTP 502 with JSON-RPC error `-32603`.

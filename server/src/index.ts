@@ -3,7 +3,7 @@
 import { readFile } from "node:fs/promises";
 // Relative path, not the package name: the Vercel Node builder compiles each .ts file to
 // .js in place, so a package whose "exports" points at a .ts file does not load there.
-import type { Health } from "../../packages/api/src/index.ts";
+import type { ErrorCode, Health } from "../../packages/api/src/index.ts";
 import { relaySend, type RelayDeps } from "./relay/index.ts";
 import { createRpcSend, DEFAULT_RPC_URL, proxyRpc, type RpcSend } from "./rpc-proxy/index.ts";
 
@@ -36,7 +36,7 @@ async function readDeployment(): Promise<ContractIds & { accountWasmHash: string
   };
 }
 
-function errorResponse(status: number, code: string, message: string): Response {
+function errorResponse(status: number, code: ErrorCode, message: string): Response {
   return Response.json({ error: { code, message } }, { status });
 }
 
