@@ -1,4 +1,4 @@
-node_modules/
+node_modules
 dist/
 target/
 .env
@@ -7,3 +7,16 @@ target/
 .vercel/
 test-results/
 playwright-report/
+
+# Longhaul
+.longhaul/tmp/
+.claude/settings.local.json
+.claude/worktrees/
+__pycache__/
+
+# Beads / Dolt files (added by bd init)
+.dolt/
+*.db
+.beads-credential-key
+.beads/proxieddb/
+*.gate.lock*

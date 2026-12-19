@@ -1,0 +1,328 @@
+#!/usr/bin/env python3
+"""Dispatcher: runs the task cycle without the LLM lead. claim → worker → (CI) → reviewer → verdict → land.
+Worker and reviewer are headless `claude -p --agent <role>` in the task's worktree; everything between them is
+this script. The lead is woken (inbox → wake-channel / `hydrate wait`) only for what needs judgement:
+a stopped worker (decision, no commits twice), a second reject, a failed land, CI that does not start,
+an empty queue (plan the next milestone). Messages from the neighbour and people wake the lead as before.
+
+  scripts/dispatch            loop until stopped (Ctrl-C / kill); one dispatcher per repo
+  scripts/dispatch --once     one pass: reap finished runs, fill free slots, exit
+  scripts/dispatch status     what runs now
+
+Slots = max_workers of machine.toml (workers + reviewers). Settings: [dispatch] in machine.toml
+(permission_mode, interval, worker_timeout, reviewer_timeout); models — [models]. It takes only tasks with
+`machine:<this>` and `module:<m>`, not decision; it keeps its own (metadata dispatch=1) and leaves the rest to
+the lead. Runs: .longhaul/tmp/dispatch/<id>.<role>.<n>.json (claude JSON with usage → `longhaul stats`).
+"""
+import fcntl
+import importlib.machinery
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from lhlib import (ROOT, bd_json, bd_run, ci_state, common_dir, git, load_profile, meta_of,  # noqa: E402
+                   notify_lead, run, same_change, verify_mode)
+
+DIR = ROOT / ".longhaul" / "tmp" / "dispatch"
+STATE = DIR / "state.json"
+LLM = ("worker", "reviewer")
+PROCS = {}  # task id -> Popen (this process's children)
+hydrate = importlib.machinery.SourceFileLoader("hydrate", str(ROOT / "scripts" / "hydrate")).load_module()
+
+
+def log(msg):
+    print(f"{time.strftime('%H:%M:%S')} {msg}", flush=True)
+
+
+def load():
+    try:
+        return json.loads(STATE.read_text())
+    except (OSError, ValueError):
+        return {"jobs": {}, "runs": {}, "told": {}}
+
+
+def save(st):
+    DIR.mkdir(parents=True, exist_ok=True)
+    STATE.write_text(json.dumps(st, indent=1, ensure_ascii=False))
+
+
+def tell(st, key, text):
+    """One event for the lead per key: a restart does not repeat it."""
+    if st["told"].get(key):
+        return
+    st["told"][key] = int(time.time())
+    notify_lead(f"Диспетчер: {text}")
+    log(f"→ лиду: {text}")
+
+
+def hand_off(p, st, tid, why, text):
+    """The task goes to the lead: the dispatcher leaves it (dispatch=1 gives it back)."""
+    bd_run(p, ["update", tid, "--set-metadata", "dispatch=0"], tries=1)
+    notify_lead(f"Диспетчер: {text}\n(задача у лида; вернуть диспетчеру: `scripts/bd update {tid} --set-metadata dispatch=1`)")
+    log(f"→ лиду ({why}): {text}")
+
+
+def task(p, tid):
+    data, err = bd_json(p, "show", tid)
+    return (data[0] if isinstance(data, list) else data) if data else {}
+
+
+def alive(tid, job):
+    proc = PROCS.get(tid)
+    if proc:
+        return proc.poll() is None
+    try:
+        os.kill(job["pid"], 0)
+        return True
+    except OSError:
+        return False
+
+
+def start(p, st, tid, role, wt, extra=""):
+    """Start a headless run of `role` for a task in its worktree."""
+    n = st["runs"].get(f"{tid}.{role}", 0) + 1
+    st["runs"][f"{tid}.{role}"] = n
+    DIR.mkdir(parents=True, exist_ok=True)
+    out = DIR / f"{tid}.{role}.{n}.{'log' if role == 'land' else 'json'}"
+    d = p["dispatch"]
+    if role == "land":
+        cmd = [str(ROOT / "scripts" / "land"), tid]
+    else:
+        model = p["models"]["worker"]
+        if role == "reviewer":
+            model = (run([str(ROOT / "scripts" / "hydrate"), "review-model", tid], cwd=wt)[1].split() or ["opus"])[0]
+            prompt = (f"Ревью задачи {tid}. Первая команда: `scripts/hydrate review {tid}` — протокол, карточка и дифф. "
+                      "Вердикт запиши `scripts/hydrate verdict`; ответ — 1–3 строки.")
+        else:
+            prompt = (f"Задача {tid}. Первая команда: `scripts/hydrate worker {tid}` — пакет задачи, работай по нему. "
+                      f"{extra} Отчёт ≤5 строк, подробности — `scripts/bd comment {tid}`.")
+        cmd = ["claude", "-p", "--agent", role, "--model", model, "--permission-mode",
+               d["permission_mode"], "--output-format", "json", prompt]
+    proc = subprocess.Popen(cmd, cwd=wt, stdin=subprocess.DEVNULL, stdout=out.open("w"),
+                            stderr=(DIR / f"{tid}.{role}.{n}.err").open("w"), start_new_session=True,
+                            env=dict(os.environ, LONGHAUL_ROLE=role))
+    PROCS[tid] = proc
+    t = task(p, tid)
+    st["jobs"][tid] = {"role": role, "pid": proc.pid, "started": int(time.time()), "wt": str(wt), "out": str(out),
+                       "head": git("-C", str(wt), "rev-parse", "HEAD"),
+                       "rejects": int(meta_of(t).get("review_rejects") or 0)}
+    log(f"{tid}: {role} #{n} запущен" + (f" ({extra.strip()[:60]})" if extra else ""))
+
+
+def result(job):
+    try:
+        return json.loads(Path(job["out"]).read_text() or "{}")
+    except (OSError, ValueError):
+        return {}
+
+
+def said(job):
+    return (result(job).get("result") or "").strip()[:300]
+
+
+def after_worker(p, st, tid, job):
+    t = task(p, tid)
+    meta = meta_of(t)
+    wt, branch = job["wt"], meta.get("branch")
+    dec, _ = bd_json(p, "list", "-t", "decision", "--status", "open", "--label", f"machine:{p['machine']}", "-n", "0")
+    new = [d["id"] for d in dec or [] if hydrate.hours_since(d.get("created_at")) * 3600 < time.time() - job["started"] + 60]
+    if new or t.get("status") not in ("in_progress", "open"):
+        return hand_off(p, st, tid, "stopped", f"воркер {tid} остановился" + (f": decision {', '.join(new)}" if new else
+                        f", статус {t.get('status')}") + f" — «{said(job)}»")
+    if git("-C", wt, "rev-list", "--count", "origin/main..HEAD") in ("", "0"):
+        if st["runs"].get(f"{tid}.worker", 0) < 2:
+            return start(p, st, tid, "worker", wt, "Прошлый запуск не оставил коммита — доведи задачу до коммита.")
+        return hand_off(p, st, tid, "nocommit", f"воркер {tid} дважды без коммита — «{said(job)}»")
+    fast = verify_mode(p) == "ci"
+    rc, out = run([str(Path(wt) / "scripts" / "verify"), *(["--fast"] if fast else [])], cwd=wt, timeout=3600)
+    if rc != 0:
+        tail = "\n".join(out.strip().splitlines()[-12:])
+        if st["runs"].get(f"{tid}.worker", 0) < 3:
+            return start(p, st, tid, "worker", wt, f"verify красный — почини:\n{tail}\n")
+        return hand_off(p, st, tid, "verify", f"{tid}: verify красный после 3 запусков воркера:\n{tail}")
+    head = git("-C", wt, "rev-parse", "HEAD")
+    if fast:
+        rc, out = run(["git", "-C", wt, "push", "-q", "--force-with-lease", "-u", "origin", f"HEAD:{branch}"], timeout=180)
+        if rc != 0:
+            return hand_off(p, st, tid, "push", f"{tid}: git push ветки {branch} не прошёл: {out.strip()[-200:]}")
+    if meta.get("review") == "approved" and same_change(meta.get("review_sha") or "", head):
+        return start(p, st, tid, "land", ROOT)  # a rebase after a conflict: the approve holds, land re-checks CI
+    if fast:
+        st["jobs"][tid] = dict(job, role="ci", head=head, started=int(time.time()))
+        return log(f"{tid}: запушен, жду CI на {head[:10]}")
+    start(p, st, tid, "reviewer", wt)
+
+
+def after_ci(p, st, tid, job):
+    """CI on the worker's SHA, checked each pass without blocking; the reviewer starts on a green one."""
+    state, detail = ci_state(job["head"], wait=0)
+    if state == "pending" or (state == "none" and time.time() - job["started"] < 600):
+        return
+    st["jobs"].pop(tid)
+    if state == "pass":
+        start(p, st, tid, "reviewer", job["wt"])
+    elif state == "fail" and st["runs"].get(f"{tid}.worker", 0) < 3:
+        start(p, st, tid, "worker", job["wt"], f"CI красный на {job['head'][:10]}: {detail[:300]} — "
+              "`scripts/hydrate ci` покажет лог упавших шагов; почини.")
+    else:
+        hand_off(p, st, tid, f"ci:{job['head'][:10]}", f"{tid}: CI {state} на {job['head'][:10]} — {detail[:400]}")
+
+
+def after_reviewer(p, st, tid, job):
+    meta = meta_of(task(p, tid))
+    fresh = meta.get("review_sha") == job["head"]
+    rejects = int(meta.get("review_rejects") or 0)
+    if fresh and meta.get("review") == "approved":
+        return start(p, st, tid, "land", ROOT)
+    if fresh and meta.get("review") == "rejected" and rejects > job["rejects"]:
+        if rejects >= 2:
+            return hand_off(p, st, tid, f"reject{rejects}", f"{tid}: второй reject — решай (`scripts/bd comments {tid}`)")
+        return start(p, st, tid, "worker", job["wt"],
+                     f"Ревьюер отклонил: замечания — последний `review:` в `scripts/bd comments {tid}`. Исправь все пункты.")
+    if st["runs"].get(f"{tid}.reviewer", 0) < 2:
+        return start(p, st, tid, "reviewer", job["wt"])
+    hand_off(p, st, tid, "noverdict", f"{tid}: ревьюер дважды не записал вердикт — «{said(job)}»")
+
+
+def after_land(p, st, tid, job):
+    out = Path(job["out"]).read_text(errors="replace") if Path(job["out"]).is_file() else ""
+    if "✓ PR" in out:
+        return log(f"{tid}: посажена")
+    wt = ROOT / ".longhaul" / "tmp" / f"wt-{tid}"
+    if "конфликтует" in out and wt.is_dir() and st["runs"].get(f"{tid}.worker", 0) < 4:
+        return start(p, st, tid, "worker", wt, "PR конфликтует с main: `git fetch origin main && git rebase "
+                     "origin/main`, разреши конфликты, verify, коммит.")
+    hand_off(p, st, tid, "land", f"{tid}: land не посадил:\n" + "\n".join(out.strip().splitlines()[-6:]))
+
+
+def worktree_for(p, t):
+    tid = t["id"]
+    module = next((l.split(":", 1)[1] for l in t.get("labels") or [] if l.startswith("module:")), None)
+    branch = meta_of(t).get("branch") or f"{module}/{tid}"
+    wt = ROOT / ".longhaul" / "tmp" / f"wt-{tid}"
+    if not wt.is_dir():
+        run(["git", "fetch", "-q", "origin", "main"], timeout=120)
+        rc, out = run(["git", "worktree", "add", "-q", str(wt), branch])
+        if rc != 0:
+            rc, out = run(["git", "worktree", "add", "-q", str(wt), "-b", branch, "origin/main"])
+        if rc != 0:
+            return None, f"worktree: {out.strip()[-200:]}"
+    return wt, branch
+
+
+def fill(p, st):
+    m = p["machine"]
+    busy = sum(1 for j in st["jobs"].values() if j["role"] in LLM)
+    free = int(p.get("max_workers") or 1) - busy
+    mine, err = bd_json(p, "list", "--label", f"machine:{m}", "-n", "0")
+    if err:
+        return log(f"bd: {err}")
+    own = [i for i in mine if meta_of(i).get("dispatch") in ("1", 1) and i["id"] not in st["jobs"]]
+    # an interrupted cycle first (dispatcher restart): approved → land, review → reviewer, in_progress → worker
+    for status, role in (("approved", "land"), ("review", "reviewer"), ("in_progress", "worker")):
+        for t in [i for i in own if i.get("status") == status]:
+            if role in LLM and free <= 0:
+                return
+            wt, err = (ROOT, "") if role == "land" else worktree_for(p, t)
+            if not wt:
+                hand_off(p, st, t["id"], "wt", f"{t['id']}: не восстановил worktree — {err}")
+                continue
+            start(p, st, t["id"], role, wt, "Продолжи: работа в этой worktree уже начата." if role == "worker" else "")
+            free -= role in LLM
+    ready, _ = bd_json(p, "ready", "--label", f"machine:{m}", "--exclude-type", "epic,gate,message,decision", "-n", "0")
+    ready = [t for t in ready or [] if any(l.startswith("module:") for l in t.get("labels") or [])]
+    ready.sort(key=lambda i: (i.get("priority", 2), -(i.get("dependent_count") or 0)))
+    for t in ready:
+        if free <= 0:
+            break
+        rc, out = bd_run(p, ["update", t["id"], "--claim"], tries=1)
+        if rc != 0:
+            continue
+        wt, branch = worktree_for(p, t)
+        if not wt:
+            hand_off(p, st, t["id"], "wt", f"{t['id']}: не создал worktree — {branch}")
+            continue
+        bd_run(p, ["update", t["id"], "--set-metadata", f"branch={branch}", "--set-metadata", "dispatch=1"], tries=1)
+        start(p, st, t["id"], "worker", wt)
+        free -= 1
+    if not st["jobs"] and not ready and not [i for i in mine if i.get("issue_type") not in ("epic", "gate", "message")]:
+        tell(st, f"idle:{time.strftime('%Y-%m-%d')}", "очередь пуста — нужен план следующей вехи (plan-milestone)")
+
+
+def tick(p, st, last_status):
+    for tid, job in list(st["jobs"].items()):
+        if job["role"] == "ci":
+            after_ci(p, st, tid, job)
+            continue
+        if alive(tid, job):
+            limit = int(p["dispatch"].get(f"{job['role']}_timeout") or 7200)
+            if time.time() - job["started"] > limit:
+                log(f"{tid}: {job['role']} дольше {limit} с — останавливаю")
+                try:
+                    os.killpg(job["pid"], signal.SIGTERM)
+                except OSError:
+                    pass
+            continue
+        PROCS.pop(tid, None)
+        st["jobs"].pop(tid)
+        res = result(job) if job["role"] in LLM else {}
+        log(f"{tid}: {job['role']} завершён" + (f" (ходов {res.get('num_turns', '?')}, ${res.get('total_cost_usd') or 0:.2f})"
+                                                 if res else ""))
+        if job["role"] == "worker":
+            after_worker(p, st, tid, job)
+        elif job["role"] == "reviewer":
+            after_reviewer(p, st, tid, job)
+        else:
+            after_land(p, st, tid, job)
+        save(st)
+    if time.time() - last_status > 600:  # heartbeat of running tasks, escalations, merged PRs → closed
+        hydrate.sync(p)
+        hydrate.status_lines(p, heartbeat=True, seed=False)
+        last_status = time.time()
+    fill(p, st)
+    save(st)
+    return last_status
+
+
+def main(argv):
+    if argv and argv[0] in ("-h", "--help"):
+        print(__doc__)
+        return 0
+    if argv and argv[0] == "status":
+        st = load()
+        for tid, j in st["jobs"].items():
+            print(f"{tid}\t{j['role']}\t{(time.time() - j['started']) / 60:.0f} мин\t{j['wt']}")
+        print(f"запусков: {sum(st['runs'].values())}" if st["jobs"] or st["runs"] else "ничего не идёт")
+        return 0
+    p = load_profile()
+    if not p["machine"]:
+        print("dispatch: нет machine в machine.toml (longhaul machine --name <имя>)", file=sys.stderr)
+        return 2
+    (common_dir() / "longhaul").mkdir(parents=True, exist_ok=True)
+    lock = open(common_dir() / "longhaul" / "dispatch.lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print("dispatch: уже запущен в этом репо", file=sys.stderr)
+        return 1
+    st = load()
+    last = 0.0 if "--once" not in argv else time.time()
+    log(f"диспетчер {p['machine']}: слотов {p['max_workers']}, verify = {verify_mode(p)}, "
+        f"режим прав {p['dispatch']['permission_mode']}")
+    while True:
+        last = tick(p, st, last)
+        if "--once" in argv:
+            return 0
+        time.sleep(int(p["dispatch"].get("interval") or 60))
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except KeyboardInterrupt:
+        sys.exit(130)

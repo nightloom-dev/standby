@@ -34,6 +34,8 @@ web/                           TS B  Vite + React
   src/scan/                          QR input: BarcodeDetector camera, paste fallback
   src/receipts/                      tx receipts, stellar.expert links, REPLAY label
 scripts/                       A+B   verify, seed (friendbot, DEX XLM→USDC, demo payers), deploy-contracts, bindings, scan-bundle
+                                     invariants (grep checks of SPEC §8); Longhaul: hydrate, land, dispatch, bd, lhlib.py
+.longhaul/, AGENTS.md, OWNERS        Longhaul: roles, verify steps (verify.toml), agent rules, module owners
 e2e/                           B     Playwright AC-* (local and prod), virtual WebAuthn authenticator
 deployments/testnet.json       A     public ids only (see contracts/config.md)
 docs/                          A+B   spec/, architecture/ (this map + contracts/), modules/<module>.md
@@ -101,4 +103,4 @@ line.spend ─► USDC SAC transfer_from × n (payers ─► settlement), one tx
 - **Server:** zod 4; HMAC with `node:crypto`; the Channels relay via fetch (or `@openzeppelin/relayer-plugin-channels` 0.21.1).
 - **Tests:** vitest 5, Playwright 1.66 (Chromium), axe.
 - **Hosting:** Vercel Hobby (static `web/dist` + `api/[...route].ts`). Dev: web on 5173, server runner on 8787, never port 3000.
-- **CI (GitHub Actions):** `ci.yml` (`scripts/verify`), `deploy.yml` (green main → `vercel deploy --prod`), `watch.yml` (cron */5 → tick), `live.yml` (manual AC-13 on prod).
+- **CI (GitHub Actions):** `verify.yml` (`scripts/verify` on every branch push), `deploy.yml` (green main → `vercel deploy --prod`), `watch.yml` (cron */5 → tick), `live.yml` (manual AC-13 on prod).

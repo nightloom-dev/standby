@@ -1,11 +1,11 @@
 name: Deploy
 
-# Production deploy to Vercel: after CI is green on a push to main, or by hand.
+# Production deploy to Vercel: after the verify workflow is green on a push to main, or by hand.
 # Needs the secret VERCEL_TOKEN and the variables VERCEL_ORG_ID and VERCEL_PROJECT_ID.
-# Vercel installs and builds from vercel.json; CI has already verified the commit.
+# Vercel installs and builds from vercel.json; verify has already checked the commit.
 on:
   workflow_run:
-    workflows: [CI]
+    workflows: [verify]
     types: [completed]
     branches: [main]
   workflow_dispatch:
