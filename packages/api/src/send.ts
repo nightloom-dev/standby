@@ -5,8 +5,8 @@ const base64Xdr = z.base64().min(1);
 
 export const sendRequestSchema = z.union([
   // A `HostFunction` and its `SorobanAuthorizationEntry` list.
-  z.object({ func: base64Xdr, auth: z.array(base64Xdr) }),
+  z.strictObject({ func: base64Xdr, auth: z.array(base64Xdr) }),
   // A signed `TransactionEnvelope`.
-  z.object({ xdr: base64Xdr }),
+  z.strictObject({ xdr: base64Xdr }),
 ]);
 export type SendRequest = z.infer<typeof sendRequestSchema>;
