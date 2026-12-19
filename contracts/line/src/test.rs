@@ -4,6 +4,7 @@ use soroban_sdk::{
     contract, contractimpl, symbol_short,
     testutils::{Address as _, Events as _, Ledger},
     token::{StellarAssetClient, TokenClient},
+    Event,
 };
 
 const USDC: i128 = 10_000_000;
@@ -223,7 +224,11 @@ fn ac06_unlock_errors() {
         .put(&quake(&t.env, "old", NOW * 1000 - 604_801_000, 60));
     assert_eq!(err("old"), Error::TooOld);
     assert_eq!(t.line.line(&t.id).open_until, 0);
-    // a future quake counts as age 0; at exactly the age limit it is still fine
+    // a future quake counts as age 0 and unlocks
+    t.reg.put(&quake(&t.env, "future", NOW * 1000 + 5_000, 60));
+    t.line.unlock(&t.id, &id("future"), &proof(&t.env));
+    assert_eq!(t.line.line(&t.id).open_until, NOW + 3600);
+    // at exactly the age limit it is still fine
     t.reg
         .put(&quake(&t.env, "edge", NOW * 1000 - 604_800_000, 60));
     t.line.unlock(&t.id, &id("edge"), &proof(&t.env));
@@ -393,14 +398,51 @@ fn ac11_caps_through_reflector() {
     t.line.preview(&t.id, &(100 * USDC));
     // the cap bounds the net total drawn in the line
     t.line.spend(&t.id, &(100 * USDC), &s(&t.env, "o1"));
+    // payer 0 has drawn its whole 10.85 USDC cap; balances still cover 10 USDC, so only the cap
+    // keeps the first share at zero
+    assert_eq!(shares(&t, 10 * USDC)[0], 0);
     let r = t.line.try_preview(&t.id, &(290 * USDC));
     assert_eq!(r.unwrap_err().unwrap(), Error::InsufficientLine);
+}
+
+#[test]
+fn unlocked_event_marks_replay() {
+    let t = setup();
+    let id = t.line.address.clone();
+    // older than the line: replay
+    t.reg.put(&quake(&t.env, "old", NOW * 1000 - 60_000, 60));
+    t.line.unlock(&t.id, &s(&t.env, "old"), &proof(&t.env));
+    let ev = |q: &str, replay| Unlocked {
+        line_id: t.id,
+        quake_id: s(&t.env, q),
+        open_until: NOW + 3600,
+        replay,
+    };
+    assert_eq!(t.env.events().all(), [ev("old", true).to_xdr(&t.env, &id)]);
+    // not older than the line: live
+    t.reg.put(&quake(&t.env, "live", NOW * 1000, 60));
+    t.line.unlock(&t.id, &s(&t.env, "live"), &proof(&t.env));
+    assert_eq!(
+        t.env.events().all(),
+        [ev("live", false).to_xdr(&t.env, &id)]
+    );
 }
 
 #[test]
 fn spend_emits_spent_event() {
     let t = unlocked();
     t.line.spend(&t.id, &USDC, &s(&t.env, "o1"));
-    // `spent` plus three SAC transfer events
-    assert_eq!(t.env.events().all().events().len(), 4);
+    let all = t.env.events().all();
+    // `spent` after three SAC transfer events; the server filters on [spent, *]
+    assert_eq!(all.events().len(), 4);
+    let spent = Spent {
+        line_id: t.id,
+        spend_id: 1,
+        shares: t.line.spend_of(&1).shares,
+        order_ref: s(&t.env, "o1"),
+    };
+    assert_eq!(
+        all.events().last().unwrap(),
+        &spent.to_xdr(&t.env, &t.line.address)
+    );
 }

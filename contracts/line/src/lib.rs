@@ -588,6 +588,7 @@ impl Line {
         }
         env.storage().persistent().set(&key, &sp);
         env.storage().persistent().extend_ttl(&key, TTL, TTL);
+        env.storage().instance().extend_ttl(TTL, TTL);
         Settled {
             line_id: sp.line_id,
             spend_id,
