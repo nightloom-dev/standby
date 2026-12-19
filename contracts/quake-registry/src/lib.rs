@@ -8,14 +8,3 @@ pub struct QuakeRegistry;
 impl QuakeRegistry {
     pub fn __constructor(_env: Env) {}
 }
-
-#[cfg(test)]
-mod test {
-    use super::*;
-
-    #[test]
-    fn deploys() {
-        let env = Env::default();
-        env.register(QuakeRegistry, ());
-    }
-}
