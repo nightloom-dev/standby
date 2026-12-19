@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | `contracts/quake-registry` | cdylib | quake registry; empty constructor for now |
 | `contracts/line` | cdylib | payout line; empty constructor for now |
-| `contracts/share-split` | no_std lib | share split; empty for now |
+| `contracts/share-split` | no_std lib | share split: `split` (fairness ledger over the payers' rooms), `Split` (per-payer `amount`, `fair`, `pinned`), `InsufficientLine` (error when the rooms cannot cover the amount) |
 | `contracts/zone-check` | no_std lib | zone check; empty for now |
 
 **Depends on.** `soroban-sdk` 30.0.0 (workspace dependency, `testutils` in dev-dependencies only); only crates from `docs/architecture/deps.allow`.
