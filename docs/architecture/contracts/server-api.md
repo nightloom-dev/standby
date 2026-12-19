@@ -128,7 +128,7 @@ Field notes:
 - **`PayQuoteResponse`**: `quoteId`, `exchangeRate`, `protocolFeeUsd`, `minimumFeeUsd` and `settlementAmount` are Gaian's quote fields. `expiresAtMs` is the end of the quote's 120 s life. `beneficiaryName` is from Gaian `parseQr`. `amountStroops = settlementAmount × 10^7`, exact. `shares` is the result of simulating `line.preview(lineId, amountStroops)`.
 - **`PayOrderRequest.simulate`**: `"fail"` makes the server send Gaian's sandbox header `x-sandbox-outcome: fail` for this order (AC-10).
 - **`PaySendResponse.verify.status`** is Gaian's `verify` status; `1` means accepted (AC-08).
-- **`PayStatusResponse`**: `status` and `statusLabel` are Gaian's order status (`10`, `completed`). `outcome` mirrors the spend on-chain: `Pending` → `pending`, `Paid` → `paid`, `Refunded` → `refunded`; it is `pending` and `spendId` is `null` while no spend exists for the order. `review`: the spend is `Pending`, Gaian closed the order (failed, cancelled, expired), and our payment is in a ledger or Gaian's XDR no longer passes the checks; the server does not refund it and the web shows "needs review". `paymentTxHash` is the settlement account's payment to Gaian. `settleTxHash` is the `line.settle` transaction.
+- **`PayStatusResponse`**: `status` and `statusLabel` are Gaian's order status (`10`, `completed`). `outcome` mirrors the spend on-chain: `Pending` → `pending`, `Paid` → `paid`, `Refunded` → `refunded`; it is `pending` and `spendId` is `null` while no spend exists for the order. `review`: the spend is `Pending`, Gaian closed the order as cancelled or expired, and our payment is in a ledger, or Gaian's XDR no longer passes the checks; the server does not refund it and the web shows "needs review". A `refunded` outcome with `paymentTxHash` set is a refund Standby advanced: Gaian failed the payout (`20`, `failed`) after our payment landed and kept the USDC (DAY1.md, check 1c), so `line.settle(spend_id, false)` paid each share back from the settlement account. `paymentTxHash` is the settlement account's payment to Gaian. `settleTxHash` is the `line.settle` transaction.
 
 ## 5. `/api/rpc`: method allow-list
 
@@ -189,7 +189,8 @@ Step 6. Gaian's state counts only when code and label agree: completed (`10`, `c
 1. Find the spend: the lowest `spend_id` whose `spent` event has `order_ref = orderId` (line.md §7), then `line.spend_of`.
 2. Spend `Pending`, order completed, our payment in a ledger → `line.settle(spend_id, true)`. Completed without our payment in a ledger → nothing, logged.
 3. Spend `Pending`, order closed, our payment cannot land → `line.settle(spend_id, false)`: each payer gets their share back in one transaction (AC-10). Closed while our payment can still land → nothing yet.
-4. Spend `Pending`, order closed, our payment in a ledger or no XDR that passes the checks → nothing: `outcome` is `review`, a person decides.
+4. Spend `Pending`, order `failed` (`20`, `failed`), our payment in a ledger → `line.settle(spend_id, false)` from the settlement account's float: Gaian keeps the USDC after a failed payout (DAY1.md, check 1c), so Standby advances the refund.
+4a. Spend `Pending`, order cancelled or expired with our payment in a ledger, or no XDR that passes the checks → nothing: `outcome` is `review`, a person decides.
 5. Any other state → nothing; `outcome` stays `pending`.
 6. `AlreadySettled` from a parallel poll counts as success; the server reads the status again.
 
@@ -209,7 +210,7 @@ Chain calls that have no route: the web reads and simulates through `/api/rpc` (
 10. `order_ref` is the Gaian order id. `PayOrderResponse` returns `amountStroops` so the web does no decimal math.
 11. `PayStatusResponse` adds `spendId` and `paymentTxHash` to the ARCHITECTURE fields.
 12. The server is stateless. It finds a spend by reading `spent` events and matching `order_ref`.
-13. Terminal Gaian states: completed → paid once our payment landed; failed, cancelled, expired → refund once our payment cannot land, `review` if it landed or its XDR is gone. Only the number `10` is verified, so code and label must agree (step 6).
+13. Terminal Gaian states: completed → paid once our payment landed; failed, cancelled, expired → refund once our payment cannot land; failed after our payment landed → refund advanced from the settlement account (DAY1.md, check 1c); cancelled or expired after it landed, or its XDR gone → `review`. Only the number `10` is verified, so code and label must agree (step 6).
 14. The web polls every 2 s.
 15. `/api/demo/family` is reserved and answers 404.
 16. zod schema names: type name in camelCase plus `Schema`.
