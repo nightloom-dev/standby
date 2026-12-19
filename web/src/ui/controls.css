@@ -1,0 +1,289 @@
+/* Things you press or type into: buttons, option rows (tabs and segmented filters), fields. */
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 2.75rem;
+  padding: 0 var(--space-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--raised);
+  color: var(--text);
+  font-size: var(--text-md);
+  font-weight: 550;
+  line-height: 1;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background var(--fast) var(--ease),
+    border-color var(--fast) var(--ease),
+    color var(--fast) var(--ease),
+    transform var(--fast) var(--ease);
+}
+
+.button:hover {
+  background: var(--hover);
+  border-color: var(--muted);
+  color: var(--text);
+}
+
+.button:active {
+  transform: translateY(1px);
+}
+
+.button:focus-visible {
+  border-radius: var(--radius-md);
+}
+
+.button:disabled,
+.button[aria-disabled="true"] {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.button--primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 650;
+}
+
+.button--primary:hover {
+  border-color: var(--accent-hi);
+  background: var(--accent-hi);
+  color: var(--on-accent);
+}
+
+.button--ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+
+.button--ghost:hover {
+  border-color: transparent;
+  background: var(--raised);
+}
+
+.button--small {
+  min-height: 2.25rem;
+  padding: 0 var(--space-3);
+  font-size: var(--text-sm);
+}
+
+.button__spinner {
+  width: 1em;
+  height: 1em;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+
+/* Option rows. Tabs: an underlined row that owns a panel. Segments: a filter in one pill. */
+.options {
+  display: flex;
+  min-width: 0;
+}
+
+.option {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: var(--text-md);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    color var(--fast) var(--ease),
+    background var(--fast) var(--ease);
+}
+
+.option:hover {
+  color: var(--text);
+}
+
+.options--tabs {
+  gap: var(--space-5);
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.options--tabs .option {
+  position: relative;
+  min-height: 2.75rem;
+  padding: 0 var(--space-1);
+}
+
+.options--tabs .option::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 2px;
+  background: var(--accent);
+  transform: scaleX(0);
+  transition: transform var(--base) var(--ease);
+}
+
+.options--tabs .option[aria-selected="true"] {
+  color: var(--text);
+}
+
+.options--tabs .option[aria-selected="true"]::after {
+  transform: scaleX(1);
+}
+
+/* The ring would be cut by the row's own scroll box, so a tab shows focus inside itself. */
+.options--tabs .option:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--accent-hi);
+}
+
+.option__count {
+  min-width: 1.5rem;
+  padding: 0.0625rem 0.4375rem;
+  border-radius: var(--radius-pill);
+  background: var(--raised);
+  color: var(--muted);
+  font: 500 var(--text-xs) / 1.5 var(--font-mono);
+  text-align: center;
+}
+
+.option[aria-selected="true"] .option__count {
+  background: var(--accent-soft);
+  color: var(--accent-hi);
+}
+
+.options--segments {
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.options--segments .option {
+  min-height: 2.25rem;
+  padding: 0 var(--space-3);
+  border-radius: 7px;
+  font-size: var(--text-sm);
+}
+
+.options--segments .option[aria-checked="true"] {
+  background: var(--hover);
+  color: var(--text);
+  box-shadow: 0 1px 0 rgb(255 236 214 / 0.06) inset;
+}
+
+.options--segments .option:focus-visible {
+  box-shadow: var(--ring);
+}
+
+/* A field: label, the input in its frame, then a hint or the error that replaces it. */
+.field {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.field__label {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.field__frame {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 2.75rem;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  transition: border-color var(--fast) var(--ease);
+}
+
+.field__frame:hover {
+  border-color: var(--muted);
+}
+
+.field__frame:has(input:focus-visible),
+.field__frame:has(select:focus-visible) {
+  border-color: var(--accent-hi);
+  box-shadow: var(--ring);
+}
+
+.field__frame:has(input[aria-invalid="true"]) {
+  border-color: var(--warn);
+}
+
+.field__affix {
+  color: var(--faint);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+
+.field input,
+.field select {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  box-shadow: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.field select {
+  cursor: pointer;
+}
+
+.field option {
+  background: var(--raised);
+  color: var(--text);
+}
+
+.field input::placeholder {
+  color: var(--faint);
+  opacity: 1;
+}
+
+.field__note {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 1.25rem;
+  color: var(--faint);
+  font-size: var(--text-sm);
+}
+
+.field__note--error {
+  color: var(--warn);
+}
+
+.check {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.check input {
+  flex-shrink: 0;
+  width: 1.125rem;
+  height: 1.125rem;
+  margin: 0.125rem 0 0;
+  accent-color: var(--accent);
+}

@@ -1,0 +1,140 @@
+/* Mom's screen: the step or state on one side (.duo), her map on the other; stacked on a phone. */
+.mom__main {
+  min-width: 0;
+}
+
+.mom__side {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.mom__side > .map {
+  width: 100%;
+}
+
+.mom .map__frame {
+  height: clamp(16rem, 44vh, 26rem);
+}
+
+.home-form,
+.pay-form {
+  display: grid;
+  gap: var(--space-4);
+  width: 100%;
+}
+
+.home-form .button,
+.pay-form .step__actions {
+  justify-self: start;
+}
+
+.copy-link {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  width: 100%;
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  font-size: var(--text-sm);
+}
+
+.copy-link .mono {
+  flex: 1 1 14rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.mom-quake {
+  display: grid;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+}
+
+.mom-quake__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.mom-quake__mag {
+  color: var(--accent-hi);
+  font-size: var(--text-2xl);
+  letter-spacing: -0.03em;
+}
+
+.mom-open__figure {
+  color: var(--accent);
+  font-size: clamp(2.25rem, 1.6rem + 2.6vw, 3.25rem);
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  line-height: 1;
+}
+
+.quote {
+  display: grid;
+  width: 100%;
+  font-size: var(--text-sm);
+}
+
+.quote > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-4);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.quote dt {
+  color: var(--muted);
+}
+
+.quote__total {
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.quote__total dd {
+  color: var(--accent-hi);
+}
+
+.quote__shares {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.quote__shares caption {
+  padding-bottom: var(--space-2);
+  text-align: left;
+}
+
+.quote__shares th,
+.quote__shares td {
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--line);
+  font-weight: 400;
+  text-align: left;
+  vertical-align: top;
+}
+
+.quote__shares td {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.step > .receipt {
+  width: 100%;
+}

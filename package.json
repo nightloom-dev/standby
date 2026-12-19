@@ -14,11 +14,13 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json && tsc -p web/tsconfig.json",
     "test": "vitest run --exclude 'e2e/**'",
+    "test:e2e": "playwright test",
     "lint:deps": "depcruise api packages server web --config .dependency-cruiser.cjs",
     "build": "npm run build -w web",
     "verify": "scripts/verify"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "@playwright/test": "1.66.1",
     "@types/node": "^22.20.8",
     "dependency-cruiser": "^18.9.1",
