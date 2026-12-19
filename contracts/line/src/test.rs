@@ -446,3 +446,58 @@ fn spend_emits_spent_event() {
         &spent.to_xdr(&t.env, &t.line.address)
     );
 }
+
+/// `unlock` against the real quake-registry contract, so a field drift between its `Quake` and
+/// the copy in `lib.rs` breaks here and not on testnet.
+#[test]
+fn unlock_against_real_registry() {
+    use quake_registry::{QuakeRegistry, QuakeRegistryClient, Reading};
+    let env = Env::default();
+    env.mock_all_auths();
+    env.ledger().set_timestamp(NOW);
+    let (usgs, emsc) = (Address::generate(&env), Address::generate(&env));
+    let mut w = soroban_sdk::Map::new(&env);
+    w.set(usgs.clone(), symbol_short!("usgs"));
+    w.set(emsc.clone(), symbol_short!("emsc"));
+    let reg_id = env.register(QuakeRegistry, (Address::generate(&env), w, 2u32));
+    let reg = QuakeRegistryClient::new(&env, &reg_id);
+    let fx = env.register(MockFx, ());
+    let id = env.register(
+        Line,
+        (
+            Address::generate(&env),
+            Address::generate(&env),
+            &reg_id,
+            &fx,
+            Address::generate(&env),
+            vk(&env),
+        ),
+    );
+    let line = LineClient::new(&env, &id);
+    let lid = line.create_line(
+        &Address::generate(&env),
+        &Address::generate(&env),
+        &rule(),
+        &USDC,
+    );
+    line.set_home(&lid, &BytesN::from_array(&env, &[7; 32]));
+    let q = s(&env, "q1");
+    let reading = |feed: Symbol, src: &str| Reading {
+        quake_id: q.clone(),
+        feed,
+        source_id: s(&env, src),
+        author: symbol_short!("us"),
+        time_ms: NOW * 1000 - 60_000,
+        lat_e6: 14_000_000,
+        lon_e6: 121_000_000,
+        depth_m: 10_000,
+        mag_x10: 60,
+    };
+    reg.attest(&usgs, &reading(symbol_short!("usgs"), "q1"));
+    // one feed is not a quorum: not confirmed yet
+    let r = line.try_unlock(&lid, &q, &proof(&env));
+    assert_eq!(r.unwrap_err().unwrap(), Error::NotConfirmed);
+    reg.attest(&emsc, &reading(symbol_short!("emsc"), "e1"));
+    line.unlock(&lid, &q, &proof(&env));
+    assert_eq!(line.line(&lid).open_until, NOW + 3600);
+}
