@@ -8,7 +8,7 @@
 
 | Route | Answer |
 | --- | --- |
-| `GET /api/health` | `{ network: "testnet", latestLedger, contracts: { line, quakeRegistry }, settlementUsdc }`. `latestLedger` is a live `getLatestLedger` call. The contract ids come from `deployments/testnet.json` and are `null` until that file exists. `settlementUsdc` is `null` until the payout module reads the balance. `502 RPC_UNAVAILABLE` when the RPC does not answer. |
+| `GET /api/health` | `{ network: "testnet", latestLedger, line, quakeRegistry, settlementUsdc }` (`Health` of `packages/api`). `latestLedger` is a live `getLatestLedger` call. The contract ids come from `deployments/testnet.json` and are `null` until that file exists. `settlementUsdc` is `null` until the payout module reads the balance. `502 UPSTREAM` when the RPC does not answer. |
 | `POST /api/rpc` | JSON-RPC pass-through to `STELLAR_RPC_URL` (default: the public testnet RPC). Forwarded methods: `getEvents`, `getFeeStats`, `getHealth`, `getLatestLedger`, `getLedgerEntries`, `getLedgers`, `getNetwork`, `getTransaction`, `getTransactions`, `getVersionInfo`, `simulateTransaction`. Any other method, `sendTransaction` included, gets `403`; a batch gets `400`; an upstream failure gets `502`. All three carry a JSON-RPC `error` object. |
 
 Other errors are `{ error: { code, message } }` with `404 NOT_FOUND`, `405 METHOD_NOT_ALLOWED` or `500 INTERNAL`.

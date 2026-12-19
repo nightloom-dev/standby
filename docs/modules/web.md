@@ -4,6 +4,6 @@
 
 **Entry.** `web/index.html` loads `web/src/main.tsx`. Dev: `npm run dev -w web` on port 5173; Vite proxies `/api` to the server dev runner on `http://localhost:8787`, so start `npm run dev -w server` too. Build: `npm run build` writes `web/dist`, which `scripts/scan-bundle.mjs` then checks (AC-12).
 
-**Routes so far.** `/` fetches `GET /api/health`, parses it with `healthResponseSchema` from `@standby/api` and shows the network and the latest ledger.
+**Routes so far.** `/` fetches `GET /api/health`, parses it with `healthSchema` from `@standby/api` and shows the network and the latest ledger.
 
 **Rules.** No `VITE_*` variables. Every request goes to the same origin under `/api`. The web imports only `packages/*`.

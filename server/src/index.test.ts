@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { healthResponseSchema } from "../../packages/api/src/index.ts";
+import { healthSchema } from "../../packages/api/src/index.ts";
 import { createHandler, type Deps } from "./index.ts";
 
 const noContracts = async () => ({ line: null, quakeRegistry: null });
@@ -17,10 +17,11 @@ describe("router", () => {
     const { rpc, call } = setup();
     const response = await call("/api/health");
     expect(response.status).toBe(200);
-    expect(healthResponseSchema.parse(await response.json())).toEqual({
+    expect(healthSchema.parse(await response.json())).toEqual({
       network: "testnet",
       latestLedger: 1234,
-      contracts: { line: null, quakeRegistry: null },
+      line: null,
+      quakeRegistry: null,
       settlementUsdc: null,
     });
     expect(rpc).toHaveBeenCalledWith({ jsonrpc: "2.0", id: 1, method: "getLatestLedger" });
@@ -28,8 +29,8 @@ describe("router", () => {
 
   it("GET /api/health shows the contract ids once they are deployed", async () => {
     const { call } = setup({ contractIds: async () => ({ line: "CLINE", quakeRegistry: "CQUAKE" }) });
-    const body = healthResponseSchema.parse(await (await call("/api/health")).json());
-    expect(body.contracts).toEqual({ line: "CLINE", quakeRegistry: "CQUAKE" });
+    const body = healthSchema.parse(await (await call("/api/health")).json());
+    expect(body).toMatchObject({ line: "CLINE", quakeRegistry: "CQUAKE" });
   });
 
   it("GET /api/health answers 502 when the RPC fails or returns no ledger", async () => {
@@ -42,7 +43,7 @@ describe("router", () => {
     for (const { call } of [down, empty]) {
       const response = await call("/api/health");
       expect(response.status).toBe(502);
-      expect(await response.json()).toMatchObject({ error: { code: "RPC_UNAVAILABLE" } });
+      expect(await response.json()).toMatchObject({ error: { code: "UPSTREAM" } });
     }
   });
 

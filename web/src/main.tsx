@@ -1,17 +1,17 @@
 // Placeholder screen: proves the web → /api → testnet RPC path. The real screens replace it.
-import { healthResponseSchema, type HealthResponse } from "@standby/api";
+import { healthSchema, type Health } from "@standby/api";
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 
 function App() {
-  const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [health, setHealth] = useState<Health | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     fetch("/api/health")
       .then(async (response) => {
         if (!response.ok) throw new Error(`/api/health answered ${response.status}`);
-        setHealth(healthResponseSchema.parse(await response.json()));
+        setHealth(healthSchema.parse(await response.json()));
       })
       .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)));
   }, []);
