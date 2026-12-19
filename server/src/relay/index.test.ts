@@ -1,7 +1,7 @@
 // relaySend: what goes to Channels and how its answers come back. The allow-list rules are in allow.test.ts.
 import { randomUUID } from "node:crypto";
 import { inspect } from "node:util";
-import { Account, Address, Asset, Keypair, Networks, Operation, StrKey, TransactionBuilder, hash, xdr } from "@stellar/stellar-sdk";
+import { Account, Address, Keypair, Networks, Operation, StrKey, TransactionBuilder, hash, xdr } from "@stellar/stellar-sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CHANNELS_URL, relaySend, type RelayDeps, type SendAllowList } from "./index.ts";
 
@@ -15,12 +15,12 @@ const invoke = (contract: string, name: string) =>
     new xdr.InvokeContractArgs({ contractAddress: Address.fromString(contract).toScAddress(), functionName: name, args: [] }),
   );
 const funcBody = (func: xdr.HostFunction) => ({ func: func.toXdr("base64"), auth: [] as string[] });
-const xdrBody = (operation: xdr.Operation) => {
+/** The kit's sendXdr() body around an allowed call. */
+const xdrBody = (func: xdr.HostFunction) => {
   const builder = new TransactionBuilder(new Account(source, "1"), { fee: "100", networkPassphrase: Networks.TESTNET });
+  const operation = Operation.invokeHostFunction({ func, auth: [] });
   return { xdr: builder.addOperation(operation).setTimeout(30).build().toEnvelope().toXdr("base64") };
 };
-const hostOp = (func: xdr.HostFunction) => Operation.invokeHostFunction({ func, auth: [] });
-const payment = Operation.payment({ destination: source, asset: Asset.native(), amount: "1" });
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -35,24 +35,24 @@ describe("relaySend", () => {
 
   it("forwards an allowed body byte for byte inside `params`, with the key as a Bearer token", async () => {
     const reply = { success: true, data: { ...confirmed, extra: 1 }, metadata: { logs: ["internal"] }, error: null };
-    // The exact text the kit's relayer client posts: JSON.stringify({ func, auth }) or ({ xdr }).
-    for (const kitBody of [JSON.stringify(funcBody(invoke(LINE, "join"))), JSON.stringify(xdrBody(hostOp(invoke(LINE, "spend"))))]) {
-      const { fetch, send } = setup(async () => Response.json(reply));
-      expect(await send(kitBody)).toEqual({ ok: true, answer: { success: true, data: confirmed } });
-      expect(fetch).toHaveBeenCalledTimes(1);
-      const [url, init] = fetch.mock.calls[0] ?? [];
-      expect(url).toBe(CHANNELS_URL);
-      expect(init?.body).toBe(`{"params":${kitBody}}`);
-      expect(init?.method).toBe("POST");
-      expect(init?.headers).toEqual({ "content-type": "application/json", authorization: "Bearer test-key" });
-      expect(init?.signal).toBeInstanceOf(AbortSignal);
-    }
+    // The exact text the kit's relayer client posts: JSON.stringify({ func, auth }).
+    const kitBody = JSON.stringify(funcBody(invoke(LINE, "join")));
+    const { fetch, send } = setup(async () => Response.json(reply));
+    expect(await send(kitBody)).toEqual({ ok: true, answer: { success: true, data: confirmed } });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const [url, init] = fetch.mock.calls[0] ?? [];
+    expect(url).toBe(CHANNELS_URL);
+    expect(init?.body).toBe(`{"params":${kitBody}}`);
+    expect(init?.method).toBe("POST");
+    expect(init?.headers).toEqual({ "content-type": "application/json", authorization: "Bearer test-key" });
+    expect(init?.signal).toBeInstanceOf(AbortSignal);
   });
 
   it("forwards nothing that the allow-list refuses or cannot read", async () => {
     const { fetch, send } = setup(async () => Response.json({ success: true, data: confirmed }));
     expect(await send(JSON.stringify(funcBody(invoke(LINE, "settle"))))).toMatchObject({ ok: false, status: 403, code: "NOT_ALLOWED" });
-    expect(await send(JSON.stringify(xdrBody(payment)))).toMatchObject({ ok: false, status: 403, code: "NOT_ALLOWED" });
+    // An allowed call, but as { xdr }: its envelope's auth entries would go unchecked.
+    expect(await send(JSON.stringify(xdrBody(invoke(LINE, "spend"))))).toMatchObject({ ok: false, status: 403, code: "NOT_ALLOWED" });
     expect(await send("{nope")).toMatchObject({ ok: false, status: 400, code: "BAD_REQUEST" });
     expect(await send('{"func":"garbage","auth":[]}')).toMatchObject({ ok: false, status: 400, code: "BAD_REQUEST" });
     expect(fetch).not.toHaveBeenCalled();

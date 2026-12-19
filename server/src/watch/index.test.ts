@@ -118,6 +118,23 @@ describe("sightings", () => {
     expect(sightings(loaded, NOW, 1)).toHaveLength(20);
     expect(sightings(loaded, NOW, 1).every(({ usgs }) => usgs.time_ms >= NOW - 86_400_000)).toBe(true);
   });
+
+  it("pairs EMSC the same way for 1 day and for 7: a shared reading stays with its older, closer rival", () => {
+    const reading = (quake_id: string, feed: "usgs" | "emsc", time_ms: number): Reading => ({
+      quake_id, feed, source_id: quake_id || "emsc-1", author: feed, time_ms,
+      lat_e6: 5_515_400, lon_e6: 125_498_900, depth_m: 10_000, mag_x10: 49,
+    });
+    const recent = reading("recent", "usgs", NOW - 86_400_000 + 20_000); // inside 1 day
+    const rival = reading("rival", "usgs", NOW - 86_400_000 - 20_000); // older than 1 day
+    const shared = reading("", "emsc", rival.time_ms + 5_000); // agrees with both, closer to the rival
+    const loaded = { usgs: { json: null, readings: [recent, rival] }, emsc: { json: null, readings: [shared] } };
+    const pairing = (days: number) => new Map(sightings(loaded, NOW, days).map(({ usgs, emsc }) => [usgs.quake_id, emsc?.source_id]));
+    const day = pairing(1);
+    const week = pairing(7);
+    expect([...day.keys()]).toEqual(["recent"]);
+    for (const [quakeId, emsc] of day) expect(emsc).toBe(week.get(quakeId));
+    expect(week).toEqual(new Map([["recent", undefined], ["rival", "emsc-1"]]));
+  });
 });
 
 describe("tick", () => {

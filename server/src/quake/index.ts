@@ -117,7 +117,7 @@ export function agree(a: Reading, b: Reading): boolean {
 }
 
 /**
- * Pairs USGS readings with agreeing EMSC readings, one to one: an EMSC reading matches at most one
+ * Pairs USGS readings with agreeing EMSC readings, one to one: an EMSC event id matches at most one
  * USGS event and each USGS event at most one EMSC reading. Of all agreeing pairs the closest in time
  * is taken first; at the same time gap the closest in distance; at the same distance the earlier
  * USGS reading, then the earlier candidate. The answer lines up with `usgs`: each match is a copy
@@ -125,11 +125,10 @@ export function agree(a: Reading, b: Reading): boolean {
  */
 export function matchEmsc(usgs: Reading[], candidates: Reading[]): (Reading | undefined)[] {
   const pairs = usgs.flatMap((primary, index) =>
-    candidates.flatMap((candidate, slot) =>
+    candidates.flatMap((candidate) =>
       agree(primary, candidate)
         ? [{
             index,
-            slot,
             match: { ...candidate, quake_id: primary.quake_id },
             gap: Math.abs(candidate.time_ms - primary.time_ms),
             // Plain squared distance in microdegrees, the same flat degrees the registry compares.
@@ -141,10 +140,11 @@ export function matchEmsc(usgs: Reading[], candidates: Reading[]): (Reading | un
   // Array.prototype.sort is stable, so equal pairs keep the USGS order, then the candidate order.
   pairs.sort((a, b) => a.gap - b.gap || a.distance - b.distance);
   const matches: (Reading | undefined)[] = usgs.map(() => undefined);
-  const taken = new Set<number>();
-  for (const { index, slot, match } of pairs) {
-    if (matches[index] || taken.has(slot)) continue;
-    taken.add(slot);
+  // Keyed by EMSC id, not position: an id listed twice in one answer still pairs only once.
+  const taken = new Set<string>();
+  for (const { index, match } of pairs) {
+    if (matches[index] || taken.has(match.source_id)) continue;
+    taken.add(match.source_id);
     matches[index] = match;
   }
   return matches;

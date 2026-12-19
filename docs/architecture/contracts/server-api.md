@@ -72,7 +72,7 @@ type Health = {
   line: string | null; quakeRegistry: string | null; settlementUsdc: string | null;
 };
 
-type SendRequest = { func: string; auth: string[] } | { xdr: string };
+type SendRequest = { func: string; auth: string[] } | { xdr: string }; // { xdr } parses, then gets 403 NOT_ALLOWED (§6)
 
 type FeedReading = {
   sourceId: string; author: string; timeMs: number;
@@ -140,14 +140,17 @@ Field notes:
 
 ## 6. `/api/send`: write allow-list
 
-The only way a browser transaction reaches the chain. The body is the body the `smart-account-kit` relayer client sends, which is also the body of OpenZeppelin Channels: `{ func, auth }` (base64 XDR of a `HostFunction` and of its `SorobanAuthorizationEntry` list) or `{ xdr }` (base64 XDR of a signed `TransactionEnvelope`).
+The only way a browser transaction reaches the chain. The body is the body the `smart-account-kit` relayer client's `send()` posts, which is also a body of OpenZeppelin Channels: `{ func, auth }` (base64 XDR of a `HostFunction` and of its `SorobanAuthorizationEntry` list). Each value must be base64 XDR in its canonical form. The full rules and the kit source they were read from: `docs/modules/relay.md`.
 
-1. Take the host function. From `{ func, auth }` it is `func`. From `{ xdr }` the envelope must hold exactly one operation, of type `invokeHostFunction`; its host function is taken.
-2. Forward only if one of these holds:
-   - it is `invokeContract` on the `line` contract id of config.md, and the function name is one of `create_line`, `join`, `set_home`, `unlock`, `spend`;
-   - it is `createContract` or `createContractV2` whose executable is the WASM hash `smartAccount.accountWasmHash` of config.md (a smart-account deploy).
-3. Anything else: 403 `NOT_ALLOWED`. Nothing is forwarded.
-4. Forward to Channels testnet: `POST https://channels.openzeppelin.com/testnet/` with `Authorization: Bearer <CHANNELS_API_KEY>` and the body `{ "params": <the checked request> }` (only `func` and `auth`, or only `xdr`; any other field is 400 `BAD_REQUEST`). On success return HTTP 200 with what Channels answered, `{ success: true, data: { transactionId, hash, status } }`: this is the shape the kit's relayer client reads. A Channels failure or timeout is 502 `UPSTREAM`. A missing `CHANNELS_API_KEY` is 500 `INTERNAL`, checked after the allow-list.
+1. A body that is exactly `{ xdr }` (the kit's `sendXdr()`, a signed `TransactionEnvelope`) is 403 `NOT_ALLOWED`: its auth entries would go unchecked, and the kit posts it only with a deployer of its own, which this app does not configure. Any other shape is 400 `BAD_REQUEST`.
+2. Forward only if `func` is one of these:
+   - `invokeContract` on the `line` contract id of config.md, and the function name is one of `create_line`, `join`, `set_home`, `unlock`, `spend`;
+   - a smart-account deploy exactly as the kit builds it: `createContractV2` (never the old `createContract`) from an address preimage (never from an asset), executable the WASM hash `smartAccount.accountWasmHash` of config.md, constructor arguments exactly `[ Vec[ Vec[Symbol("External"), Address(smartAccount.webauthnVerifier), Bytes(key data)] ], Map{} ]`, where the key data is a 65-byte uncompressed P-256 key (first byte 4) followed by a credential id of at least one byte. One passkey signer, no policy, no other contract address.
+3. Every entry of `auth` must fit `func`. The relayer's channel account is the transaction source, so source-account credentials would make it authorize whatever the entry names.
+   - For a call: address credentials only (`sorobanCredentialsAddress` or `sorobanCredentialsAddressV2`; source-account and with-delegates are refused), and the root invocation equal to `func`: same contract, function name and arguments. Sub-invocations under that root are allowed. An empty `auth` is allowed.
+   - For a deploy: exactly one entry, `sorobanCredentialsAddress` of the preimage's own address, root invocation the same `createContractV2` arguments, no sub-invocation.
+4. Anything else: 403 `NOT_ALLOWED`. Nothing is forwarded. While config.md has no ids, every body is 403.
+5. Forward to Channels testnet: `POST https://channels.openzeppelin.com/testnet/` with `Authorization: Bearer <CHANNELS_API_KEY>` and the body `{ "params": { func, auth } }`, rebuilt from the checked values. On success return HTTP 200 with what Channels answered, `{ success: true, data: { transactionId, hash, status } }`: this is the shape the kit's relayer client reads. A Channels error answer is 502 `UPSTREAM` with the Channels status, error text and code. No answer is 502 `UPSTREAM` with one of two fixed texts, never the error's own: `Channels did not answer within 30 s` or `The request to Channels failed`. A missing `CHANNELS_API_KEY` is 500 `INTERNAL`, checked after the allow-list.
 
 `settle` and `attest` are never accepted here. The server signs them itself.
 
@@ -197,7 +200,7 @@ Chain calls that have no route: the web reads and simulates through `/api/rpc` (
 3. The Origin check covers every `POST` route except the tick, not only `/api/send`.
 4. The server's own error codes and the HTTP statuses of §3. Gaian codes other than the three named ones become `UPSTREAM`.
 5. RPC allow-list of eleven read and simulate methods; a blocked method gets JSON-RPC error `-32601` with HTTP 403; batches are refused with HTTP 400.
-6. `/api/send` with `{ xdr }` accepts only an envelope with exactly one `invokeHostFunction` operation.
+6. `/api/send` refuses `{ xdr }` with 403 `NOT_ALLOWED`: the kit never posts it, and its auth entries would go unchecked.
 7. `/api/feed`: `days` 1–7; raw feed values; `emsc` only when it agrees within the registry tolerances; `txHash` may be `null`.
 8. `TickResponse` and `RateResponse` shapes.
 9. `PayQuoteResponse` adds `quoteId`, `expiresAtMs`, `amountStroops`, `beneficiaryName`, `country`, `fiatCurrency`, `fiatAmount` to the Gaian fee and rate fields.

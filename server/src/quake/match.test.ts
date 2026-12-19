@@ -112,6 +112,15 @@ describe("matchEmsc", () => {
     expect(matchEmsc([first, second], [shared, spare]).map((match) => match?.source_id)).toEqual(["spare", "shared"]);
   });
 
+  it("pairs an EMSC id listed twice in one answer with one event only", () => {
+    const first = { ...usgs, quake_id: "first", time_ms: usgs.time_ms - 10_000 };
+    const second = { ...usgs, quake_id: "second", time_ms: usgs.time_ms + 10_000 };
+    // The same EMSC event twice, each copy nearest to a different USGS event.
+    const copies = [emsc({ source_id: "twice", time_ms: first.time_ms }), emsc({ source_id: "twice", time_ms: second.time_ms })];
+    const matches = matchEmsc([first, second], copies);
+    expect(matches.filter((match) => match !== undefined)).toEqual([{ ...copies[0], quake_id: "first" }]);
+  });
+
   it("at the same time gap gives the shared reading to the closer event, then to the earlier one", () => {
     const north = { ...usgs, quake_id: "north", lat_e6: usgs.lat_e6 + 400_000 };
     const south = { ...usgs, quake_id: "south", lat_e6: usgs.lat_e6 - 100_000 };
