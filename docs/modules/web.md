@@ -6,4 +6,6 @@
 
 **Routes so far.** `/` fetches `GET /api/health`, parses it with `healthSchema` from `@standby/api` and shows the network and the latest ledger.
 
+**Modules.** `src/wallet/`: the passkey wallet, see [wallet.md](wallet.md). No screen uses it yet.
+
 **Rules.** No `VITE_*` variables. Every request goes to the same origin under `/api`. The web imports only `packages/*`.

@@ -10,7 +10,7 @@ Sources: SPEC §2, §3.3, AC-01, AC-08, AC-10 to AC-13, INV-3, INV-9 and the ARC
 - Decimal values from Gaian (`fiatAmount`, `exchangeRate`, `protocolFeeUsd`, `minimumFeeUsd`, `settlementAmount`) are decimal strings with the digits Gaian sent.
 - Transaction hashes are 64 lower-case hex characters. Times are Unix milliseconds as numbers.
 - `Share` here is the JSON form of the contract's `Share` (line.md §2): addresses and amounts as strings.
-- Every route is designed to answer in under 10 s (Vercel Hobby).
+- Every route is designed to answer in under 10 s (Vercel Hobby), except `/api/send`: Channels answers after the ledger closes, so the relay waits up to 30 s.
 - The server keeps no store. It derives state from the chain and from Gaian on each request.
 - `packages/api` exports one zod schema per type of §4, named after the type in camelCase with the suffix `Schema` (`payQuoteRequestSchema`), and the type itself under the name used here.
 
@@ -130,7 +130,7 @@ Field notes:
 
 ## 5. `/api/rpc`: method allow-list
 
-- The body is one JSON-RPC 2.0 request object. An array (batch) or a body that is not a JSON-RPC request is answered with HTTP 400 and JSON-RPC error `-32600`.
+- The body is one JSON-RPC 2.0 request object. An array (batch) or a body that is not a JSON-RPC request is answered with HTTP 400 and JSON-RPC error `-32600`; a body that is not JSON at all, with HTTP 400 and `-32700`.
 - Allowed methods, read and simulate only: `getHealth`, `getNetwork`, `getLatestLedger`, `getVersionInfo`, `getFeeStats`, `getLedgerEntries`, `getLedgers`, `getEvents`, `getTransaction`, `getTransactions`, `simulateTransaction`.
 - Any other method, `sendTransaction` included, is not forwarded. The answer is HTTP 403 with `{ "jsonrpc": "2.0", "id": <id>, "error": { "code": -32601, "message": "Method not allowed: <method>" } }`: a refused write shows as a failed request in the network log.
 - An allowed request is forwarded to `STELLAR_RPC_URL` and the upstream JSON-RPC answer comes back with HTTP 200. An upstream failure (not 2xx, timeout, not JSON) is HTTP 502 with JSON-RPC error `-32603`.
@@ -145,7 +145,7 @@ The only way a browser transaction reaches the chain. The body is the body the `
    - it is `invokeContract` on the `line` contract id of config.md, and the function name is one of `create_line`, `join`, `set_home`, `unlock`, `spend`;
    - it is `createContract` or `createContractV2` whose executable is the WASM hash `smartAccount.accountWasmHash` of config.md (a smart-account deploy).
 3. Anything else: 403 `NOT_ALLOWED`. Nothing is forwarded.
-4. Forward the body unchanged to Channels testnet with `CHANNELS_API_KEY`. Return what the relayer client expects (open question 6). A Channels failure is 502 `UPSTREAM`.
+4. Forward to Channels testnet: `POST https://channels.openzeppelin.com/testnet/` with `Authorization: Bearer <CHANNELS_API_KEY>` and the body `{ "params": <the checked request> }` (only `func` and `auth`, or only `xdr`; any other field is 400 `BAD_REQUEST`). On success return HTTP 200 with what Channels answered, `{ success: true, data: { transactionId, hash, status } }`: this is the shape the kit's relayer client reads. A Channels failure or timeout is 502 `UPSTREAM`. A missing `CHANNELS_API_KEY` is 500 `INTERNAL`, checked after the allow-list.
 
 `settle` and `attest` are never accepted here. The server signs them itself.
 
@@ -214,7 +214,7 @@ Chain calls that have no route: the web reads and simulates through `/api/rpc` (
 3. SPEC §3.2 lists USGS and EMSC events on `/`. ARCHITECTURE's `feeds{usgs, emsc?}` has no place for an EMSC-only event. This file follows ARCHITECTURE: EMSC-only events are not listed.
 4. SPEC §3.2 wants the Gaian payment hash for every spend on `/line/:id`. ARCHITECTURE's status response has no such field; `paymentTxHash` was added. With no store, the server must get `encodedTransaction` again from Gaian's `GET /api/v2/orders/{id}`, both to sign in `/api/pay/send` and to compute this hash [unverified]. If Gaian does not return it, `/api/pay/order` must return the XDR and `/api/pay/send` must take it back; the INV-9 checks still hold.
 5. Gaian's XDR fixes the settlement account's sequence number. Any other transaction sourced from that account between `orders` and `/api/pay/send` (a `settle` for an earlier spend, a second order) makes the XDR invalid. Proposal: `settle` transactions use a watcher account as source and the settlement key signs only the authorization entry. Neither SPEC nor ARCHITECTURE covers this.
-6. The exact response body that `smart-account-kit` 0.11.1 expects from its `relayerUrl`, and whether the kit ever calls RPC `sendTransaction` itself, were not checked here. Day-1 check 6 answers both; §6 step 4 and §5 then get the exact text.
+6. Closed (read in the sources of `smart-account-kit` 0.11.1 and the Channels client 0.21.1; a live run with a key is still due, Day-1 check 6): the kit posts only `{ func, auth }` to `relayerUrl`, never calls RPC `sendTransaction` itself when a relayer is set, and expects HTTP 2xx with `{ success: true, data: { transactionId, hash, status } }` where `hash` is 64 hex characters. §6 step 4 has the exact text.
 7. Which Gaian call takes `x-sandbox-outcome` is not verified. If it is `verify`, `simulate` must move from `/api/pay/order` to `/api/pay/send`.
 8. `line.settle` runs only when someone calls `GET /api/pay/:orderId`. If mom closes the page, the spend stays `Pending` and the USDC stays in the settlement account. Should the tick also sweep pending spends?
 9. TASKS.md drops the stretch from the start; ARCHITECTURE still lists `/api/demo/family` and `DEMO_PAYER_SECRETS`. They are kept here as reserved names.

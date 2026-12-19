@@ -1,3 +1,4 @@
+import { Address, StrKey, hash, xdr } from "@stellar/stellar-sdk";
 import { describe, expect, it, vi } from "vitest";
 import { healthSchema } from "../../packages/api/src/index.ts";
 import { createHandler, type Deps } from "./index.ts";
@@ -7,11 +8,28 @@ const sameOrigin = { method: "POST", headers: { origin: ORIGIN } };
 const noContracts = async () => ({ line: null, quakeRegistry: null });
 const ledger = (sequence: number) => async () => ({ jsonrpc: "2.0", id: 1, result: { sequence } });
 
+const LINE = StrKey.encodeContract(hash(new TextEncoder().encode("line")));
+const lineCall = (name: string) =>
+  JSON.stringify({
+    func: xdr.HostFunction.hostFunctionTypeInvokeContract(
+      new xdr.InvokeContractArgs({ contractAddress: Address.fromString(LINE).toScAddress(), functionName: name, args: [] }),
+    ).toXdr("base64"),
+    auth: [],
+  });
+
 function setup(deps: Partial<Deps> = {}) {
   const rpc = vi.fn(deps.rpc ?? ledger(1234));
-  const handle = createHandler({ rpc, allowedOrigin: ORIGIN, contractIds: deps.contractIds ?? noContracts });
+  const channels = vi.fn<typeof fetch>(async () =>
+    Response.json({ success: true, data: { transactionId: "tx-1", hash: "ab".repeat(32), status: "confirmed" } }),
+  );
+  const handle = createHandler({
+    rpc,
+    contractIds: deps.contractIds ?? noContracts,
+    allowedOrigin: "allowedOrigin" in deps ? deps.allowedOrigin : ORIGIN,
+    relay: { allowList: async () => ({ line: LINE, accountWasmHash: null }), apiKey: "test-key", fetch: channels },
+  });
   const call = (path: string, init?: RequestInit) => handle(new Request(`http://localhost${path}`, init));
-  return { rpc, call };
+  return { rpc, channels, call };
 }
 
 describe("router", () => {
@@ -72,11 +90,52 @@ describe("router", () => {
     expect(rpc).not.toHaveBeenCalled();
   });
 
+  it("POST /api/send answers only to the allowed origin, before it reads the body", async () => {
+    const post = (origin: string | null, body = "{not json"): RequestInit => ({
+      method: "POST",
+      body,
+      headers: origin === null ? undefined : { origin },
+    });
+    const { channels, call } = setup();
+    for (const origin of [null, "https://evil.example", `${ORIGIN}/`, "null"]) {
+      const response = await call("/api/send", post(origin));
+      expect(response.status).toBe(403);
+      expect(await response.json()).toMatchObject({ error: { code: "FORBIDDEN_ORIGIN" } });
+    }
+    // ALLOWED_ORIGIN unset: no origin is accepted, not even an absent one.
+    const unset = setup({ allowedOrigin: undefined });
+    for (const origin of [null, ORIGIN, "undefined"]) {
+      expect((await unset.call("/api/send", post(origin, lineCall("spend")))).status).toBe(403);
+    }
+    expect((await call("/api/send", post(ORIGIN))).status).toBe(400);
+    expect(channels).not.toHaveBeenCalled();
+    expect(unset.channels).not.toHaveBeenCalled();
+  });
+
+  it("POST /api/send relays an allow-listed call and answers in the relayer client's shape", async () => {
+    const { channels, call } = setup();
+    const init = (body: string) => ({ method: "POST", body, headers: { origin: ORIGIN } });
+
+    const sent = await call("/api/send", init(lineCall("spend")));
+    expect(sent.status).toBe(200);
+    expect(await sent.json()).toEqual({
+      success: true,
+      data: { transactionId: "tx-1", hash: "ab".repeat(32), status: "confirmed" },
+    });
+    expect(channels).toHaveBeenCalledTimes(1);
+
+    const refused = await call("/api/send", init(lineCall("settle")));
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({ error: { code: "NOT_ALLOWED" } });
+    expect(channels).toHaveBeenCalledTimes(1);
+  });
+
   it("answers 405 for the wrong method and 404 for unknown paths", async () => {
     const { rpc, call } = setup();
     expect((await call("/api/health", { method: "POST" })).status).toBe(405);
     expect((await call("/api/rpc")).status).toBe(405);
-    for (const path of ["/api", "/api/health/", "/api/send", "/health"]) {
+    expect((await call("/api/send")).status).toBe(405);
+    for (const path of ["/api", "/api/health/", "/api/send/", "/health"]) {
       const response = await call(path);
       expect(response.status).toBe(404);
       expect(await response.json()).toMatchObject({ error: { code: "NOT_FOUND" } });
