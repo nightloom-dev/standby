@@ -3,7 +3,8 @@
   "compilerOptions": {
     "lib": ["es2023", "dom", "dom.iterable"],
     "jsx": "react-jsx",
+    // CSS imports and `?url` asset imports.
     "types": ["vite/client"]
   },
-  "include": ["src"]
+  "include": ["src", "fixtures"]
 }
