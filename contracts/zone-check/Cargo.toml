@@ -6,3 +6,6 @@ publish.workspace = true
 
 [lib]
 doctest = false
+
+[dependencies]
+soroban-sdk = { workspace = true }
