@@ -97,6 +97,16 @@ export function reviewNote(pay: PayStatusResponse | null): string {
   return `${why} The family's shares stay held until a person settles it with Gaian.`;
 }
 
+/**
+ * One line under a refund that Standby advanced: Gaian failed the payout after our payment
+ * landed and kept the USDC (Day-1 check 1c). Null for a refund of a payment that never landed.
+ */
+export function refundNote(pay: PayStatusResponse | null): string | null {
+  return pay?.outcome === "refunded" && pay.paymentTxHash !== null
+    ? "The payout failed after our payment reached Gaian. Standby advanced the refund: each share is back with its payer."
+    : null;
+}
+
 export function SpendStatusChip({ status }: { status: SpendStatus | "review" }) {
   const { tone, label, Icon } = SPEND_STATUS[status];
   return (
@@ -131,6 +141,7 @@ export function SpendReceipt({
 }) {
   const refunded = spend.status === "refunded";
   const state = spendState(spend, pay);
+  const advanced = refundNote(pay);
   // A payer whose share is zero gets no transfer in the spend.
   const transfers = spend.shares.filter((share) => BigInt(share.amount) > 0n).length;
   return (
@@ -142,6 +153,7 @@ export function SpendReceipt({
         <SpendStatusChip status={state} />
       </div>
       {state === "review" ? <p className="muted">{reviewNote(pay)}</p> : null}
+      {advanced === null ? null : <p className="muted">{advanced}</p>}
       <p className="muted">
         Order <span className="mono">{spend.orderRef}</span>
         {pay === null ? null : <> · Gaian says “{pay.statusLabel}”</>}
