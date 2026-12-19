@@ -1,0 +1,215 @@
+# Interface: server HTTP API
+
+Between: `web/` ⇄ `server/`. Types and zod schemas live in `packages/api`. Built by `unwinned`.
+Sources: SPEC §2, §3.3, AC-01, AC-08, AC-10 to AC-13, INV-3, INV-9 and the ARCHITECTURE "Interfaces" table and "Flows". Neighbours: [line.md](line.md), [quake-registry.md](quake-registry.md), [config.md](config.md).
+
+## 1. Conventions
+
+- All routes are under `/api`. Bodies are JSON (`content-type: application/json`). Field names are camelCase.
+- On-chain amounts (`i128`, stroops) are decimal strings: `"1085000000"`. Ids `lineId` and `spendId` are numbers.
+- Decimal values from Gaian (`fiatAmount`, `exchangeRate`, `protocolFeeUsd`, `minimumFeeUsd`, `settlementAmount`) are decimal strings with the digits Gaian sent.
+- Transaction hashes are 64 lower-case hex characters. Times are Unix milliseconds as numbers.
+- `Share` here is the JSON form of the contract's `Share` (line.md §2): addresses and amounts as strings.
+- Every route is designed to answer in under 10 s (Vercel Hobby).
+- The server keeps no store. It derives state from the chain and from Gaian on each request.
+- `packages/api` exports one zod schema per type of §4, named after the type in camelCase with the suffix `Schema` (`payQuoteRequestSchema`), and the type itself under the name used here.
+
+## 2. Auth
+
+| Check | Applies to | Rule | On failure |
+|---|---|---|---|
+| Origin | every `POST` route except `/api/watch/tick` | Header `Origin` equals `ALLOWED_ORIGIN` exactly | 403 `FORBIDDEN_ORIGIN`, before the body is read |
+| Bearer | `POST /api/watch/tick` | Header `Authorization: Bearer <TICK_TOKEN>` | 401 `UNAUTHORIZED` |
+
+`GET` routes are public. There are no cookies, no sessions and no CORS headers: the API is same-origin only.
+
+## 3. Errors
+
+Every failure of a route, except `/api/rpc` (§5), is `{ "error": { "code": string, "message": string } }` with the HTTP status below. `message` is English text for logs; the web picks its own text by `code`.
+
+| HTTP | `code` | When |
+|---|---|---|
+| 400 | `BAD_REQUEST` | Body or query does not pass the zod schema. |
+| 401 | `UNAUTHORIZED` | Tick without the right Bearer token. |
+| 403 | `FORBIDDEN_ORIGIN` | Origin check failed. |
+| 403 | `NOT_ALLOWED` | `/api/send` body is outside the allow-list (§6). |
+| 404 | `NOT_FOUND` | Unknown route, quote or order. |
+| 409 | a `line` error name, unchanged: `NotFound`, `LineClosed`, `OverLimit`, `InsufficientLine`, `StaleRate`, `UnknownCurrency` | A simulation of `line.preview` returned that contract error (line.md §6). |
+| 409 | `CONFLICT` | Gaian answered `CONFLICT`. |
+| 422 | `QR_INVALID`, `USER_NOT_ELIGIBLE` | Gaian answered with that code. |
+| 409 | `SPEND_MISMATCH` | `/api/pay/send`: the spend does not match the order (§7 step 5). |
+| 409 | `XDR_MISMATCH` | `/api/pay/send`: Gaian's XDR fails an INV-9 check. Nothing is signed. |
+| 502 | `UPSTREAM` | Gaian (any other code), Stellar RPC, Channels, USGS or EMSC failed or timed out. |
+| 500 | `INTERNAL` | Anything else. |
+
+Contract error names keep their PascalCase (`NotFound`); the server's own codes are upper case (`NOT_FOUND`).
+
+## 4. Routes and types
+
+| Method | Path | Auth | Request | 200 response | Error codes |
+|---|---|---|---|---|---|
+| GET | `/api/health` | — | — | `Health` | `UPSTREAM` |
+| POST | `/api/rpc` | Origin | one JSON-RPC 2.0 request | JSON-RPC 2.0 response | §5 |
+| POST | `/api/send` | Origin | `SendRequest` | relayer result (§6) | `NOT_ALLOWED`, `UPSTREAM` |
+| GET | `/api/feed?days=7` | — | `days`: integer 1–7, default 7 | `FeedResponse` | `BAD_REQUEST`, `UPSTREAM` |
+| POST | `/api/watch/tick` | Bearer | empty | `TickResponse` | `UNAUTHORIZED`, `UPSTREAM` |
+| GET | `/api/rate?country=PH` | — | `country`: two-letter code of a Gaian market | `RateResponse` | `BAD_REQUEST`, `UPSTREAM` |
+| POST | `/api/pay/quote` | Origin | `PayQuoteRequest` | `PayQuoteResponse` | `QR_INVALID`, `USER_NOT_ELIGIBLE`, the six `line` names, `UPSTREAM` |
+| POST | `/api/pay/order` | Origin | `PayOrderRequest` | `PayOrderResponse` | `NOT_FOUND`, `CONFLICT`, `USER_NOT_ELIGIBLE`, `UPSTREAM` |
+| POST | `/api/pay/send` | Origin | `PaySendRequest` | `PaySendResponse` | `NOT_FOUND`, `SPEND_MISMATCH`, `XDR_MISMATCH`, `CONFLICT`, `UPSTREAM` |
+| GET | `/api/pay/:orderId` | — | — | `PayStatusResponse` | `NOT_FOUND`, `UPSTREAM` |
+| POST | `/api/demo/family` | Origin | reserved | reserved | `NOT_FOUND` |
+
+`BAD_REQUEST`, `FORBIDDEN_ORIGIN` and `INTERNAL` can come from any route. `/api/demo/family` is the stretch that TASKS.md drops from the start: the route answers 404 `NOT_FOUND` and has no schema.
+
+```ts
+type ApiError = { error: { code: string; message: string } };
+
+type Health = { network: "testnet"; latestLedger: number; line: string; quakeRegistry: string; settlementUsdc: string };
+
+type SendRequest = { func: string; auth: string[] } | { xdr: string };
+
+type FeedReading = {
+  sourceId: string; author: string; timeMs: number;
+  lat: number; lon: number; depthKm: number; mag: number; place: string; url: string;
+};
+type FeedQuake = {
+  quakeId: string;
+  feeds: { usgs: FeedReading; emsc?: FeedReading };
+  onchain: { confirmed: boolean; txHash: string | null };
+};
+type FeedResponse = { quakes: FeedQuake[] };
+
+type TickResponse = {
+  attested: { quakeId: string; feed: "usgs" | "emsc"; txHash: string }[];
+  confirmed: string[];
+};
+
+type RateResponse = { country: string; fiatCurrency: string; exchangeRate: string };
+
+type Share = { payer: string; amount: string; fair: string };
+
+type PayQuoteRequest = { lineId: number; qrString: string; fiatAmount: string };
+type PayQuoteResponse = {
+  quoteId: string; expiresAtMs: number;
+  country: string; fiatCurrency: string; fiatAmount: string; beneficiaryName: string | null;
+  exchangeRate: string; protocolFeeUsd: string; minimumFeeUsd: string;
+  settlementAmount: string; amountStroops: string;
+  shares: Share[];
+};
+
+type PayOrderRequest = { quoteId: string; simulate?: "fail" };
+type PayOrderResponse = { orderId: string; settlementAmount: string; amountStroops: string };
+
+type PaySendRequest = { orderId: string; spendTxHash: string };
+type PaySendResponse = { paymentTxHash: string; verify: { status: number } };
+
+type PayStatusResponse = {
+  status: number; statusLabel: string;
+  outcome: "pending" | "paid" | "refunded";
+  spendId: number | null; paymentTxHash: string | null; settleTxHash: string | null;
+};
+```
+
+Field notes:
+
+- **`Health`**: `latestLedger` from Stellar RPC `getLatestLedger`; `line` and `quakeRegistry` are the contract ids of config.md; `settlementUsdc` is `usdc.balance(settlement)` in stroops (AC-13).
+- **`FeedReading`** holds the raw feed values, not the fixed-point ones, so the screen equals the feed JSON (AC-01). `place` is USGS `properties.place` or EMSC `properties.flynn_region`. `url` is the feed's event page. `author` and `sourceId` follow quake-registry.md §3.
+- **`FeedQuake`**: one entry per USGS M4.5+ event of the last `days` days; `quakeId` is the USGS id. `emsc` is present only when an EMSC event agrees with it within the tolerances of quake-registry.md §5 (the closest in time if several). `confirmed` is true when the registry's `get(quakeId)` returns a quake. `txHash` is the transaction that emitted `confirmed`; `null` if not confirmed or if the RPC no longer serves that event.
+- **`TickResponse`** lists what this tick attested and which quake ids it confirmed. A tick is safe to repeat: known readings are skipped and the contract ignores duplicates.
+- **`RateResponse`**: `exchangeRate` is Gaian's `/api/v2/exchange-rate` value for the country, fiat units per 1 USDC.
+- **`PayQuoteResponse`**: `quoteId`, `exchangeRate`, `protocolFeeUsd`, `minimumFeeUsd` and `settlementAmount` are Gaian's quote fields. `expiresAtMs` is the end of the quote's 120 s life. `beneficiaryName` is from Gaian `parseQr`. `amountStroops = settlementAmount × 10^7`, exact. `shares` is the result of simulating `line.preview(lineId, amountStroops)`.
+- **`PayOrderRequest.simulate`**: `"fail"` makes the server send Gaian's sandbox header `x-sandbox-outcome: fail` for this order (AC-10).
+- **`PaySendResponse.verify.status`** is Gaian's `verify` status; `1` means accepted (AC-08).
+- **`PayStatusResponse`**: `status` and `statusLabel` are Gaian's order status (`10`, `completed`). `outcome` mirrors the spend on-chain: `Pending` → `pending`, `Paid` → `paid`, `Refunded` → `refunded`; it is `pending` and `spendId` is `null` while no spend exists for the order. `paymentTxHash` is the settlement account's payment to Gaian. `settleTxHash` is the `line.settle` transaction.
+
+## 5. `/api/rpc`: method allow-list
+
+- The body is one JSON-RPC 2.0 request object. An array (batch) is answered with JSON-RPC error `-32600`.
+- Allowed methods, read and simulate only: `getHealth`, `getNetwork`, `getLatestLedger`, `getVersionInfo`, `getFeeStats`, `getLedgerEntries`, `getEvents`, `getTransaction`, `simulateTransaction`.
+- Any other method, `sendTransaction` included, is not forwarded. The answer is HTTP 200 with `{ "jsonrpc": "2.0", "id": <id>, "error": { "code": -32601, "message": "Method not allowed" } }`.
+- An allowed request is forwarded unchanged to `STELLAR_RPC_URL`. The upstream status and body come back unchanged.
+- The browser's Stellar SDK and wallet kit use `/api/rpc` as their RPC URL. The browser never talks to another RPC (AC-12, INV-3).
+
+## 6. `/api/send`: write allow-list
+
+The only way a browser transaction reaches the chain. The body is the body the `smart-account-kit` relayer client sends, which is also the body of OpenZeppelin Channels: `{ func, auth }` (base64 XDR of a `HostFunction` and of its `SorobanAuthorizationEntry` list) or `{ xdr }` (base64 XDR of a signed `TransactionEnvelope`).
+
+1. Take the host function. From `{ func, auth }` it is `func`. From `{ xdr }` the envelope must hold exactly one operation, of type `invokeHostFunction`; its host function is taken.
+2. Forward only if one of these holds:
+   - it is `invokeContract` on the `line` contract id of config.md, and the function name is one of `create_line`, `join`, `set_home`, `unlock`, `spend`;
+   - it is `createContract` or `createContractV2` whose executable is the WASM hash `smartAccount.accountWasmHash` of config.md (a smart-account deploy).
+3. Anything else: 403 `NOT_ALLOWED`. Nothing is forwarded.
+4. Forward the body unchanged to Channels testnet with `CHANNELS_API_KEY`. Return what the relayer client expects (open question 6). A Channels failure is 502 `UPSTREAM`.
+
+`settle` and `attest` are never accepted here. The server signs them itself.
+
+## 7. Pay flow
+
+`amountStroops` is the `amount` of `line.spend`. `orderId` is its `order_ref`.
+
+| # | Who calls | What | Result |
+|---|---|---|---|
+| 1 | web → server | `POST /api/pay/quote { lineId, qrString, fiatAmount }` | Server → Gaian `parseQr`, then `quote` with `fromAddress` = settlement. Server simulates `line.preview(lineId, amountStroops)`. A contract error stops the flow here, before any order (AC-09, AC-11). |
+| 2 | web | Shows fiat amount, fees and shares. Mom confirms. | — |
+| 3 | web → server | `POST /api/pay/order { quoteId }` | Server → Gaian `orders`. Returns `orderId` and `amountStroops`. |
+| 4 | web → wallet → server | Passkey signs `line.spend(lineId, amountStroops, orderId)`; the kit submits through `POST /api/send`. | One transaction with a transfer per payer into settlement. The web keeps its hash as `spendTxHash`. |
+| 5 | web → server | `POST /api/pay/send { orderId, spendTxHash }` | Server checks the spend, checks and signs Gaian's XDR, submits it, calls Gaian `verify`. Returns `paymentTxHash` and `verify`. |
+| 6 | web → server | `GET /api/pay/:orderId`, every 2 s until `outcome` is not `pending` | Server reads the Gaian order. On a terminal status it calls `line.settle`. |
+| 7 | web | Shows the receipt: `spendTxHash`, `paymentTxHash`, `settleTxHash`, each linked to stellar.expert. | — |
+
+Step 5, in this order. The server signs only after every check passes (INV-9).
+
+1. Fetch the Gaian order `orderId`. Unknown → `NOT_FOUND`.
+2. Spend checks, any failure → `SPEND_MISMATCH`:
+   - `getTransaction(spendTxHash)` is `SUCCESS`;
+   - it holds a `spent` event from the `line` contract with `order_ref = orderId`;
+   - the sum of `shares[].amount` equals the order's `settlementAmount × 10^7`;
+   - its USDC `transfer` events into the settlement account add up to the same amount;
+   - `line.spend_of(spend_id).status` is `Pending`.
+3. XDR checks on Gaian's `encodedTransaction`, any failure → `XDR_MISMATCH`: source = settlement account; one payment; destination = order `depositAddress`; asset = order `tokenAddress`; amount = order `settlementAmount`; memo = `MEMO_TEXT` equal to order `memo`.
+4. Sign the XDR unchanged with `SETTLEMENT_SECRET` and submit it to `STELLAR_RPC_URL` directly (not through `/api/rpc`).
+5. Call Gaian `verify` with the payment hash.
+
+A repeat of step 5 is safe: the payment is Gaian's XDR, so its hash is fixed and it can land only once.
+
+Step 6:
+
+1. Find the spend: the `spent` event whose `order_ref = orderId` (line.md §7), then `line.spend_of`.
+2. Spend `Pending` and Gaian label `completed` → `line.settle(spend_id, true)`.
+3. Spend `Pending` and Gaian label `failed` or `expired` → `line.settle(spend_id, false)`: each payer gets their share back in one transaction (AC-10). A spend whose payment never landed is refunded the same way, once Gaian reports a terminal label.
+4. Any other label → nothing; `outcome` stays `pending`.
+5. `AlreadySettled` from a parallel poll counts as success; the server reads the status again.
+
+Chain calls that have no route: the web reads and simulates through `/api/rpc` (`line`, `spend_of`, `ledger`, `zone_inputs`, `preview`, registry `get` and `readings`, Reflector `lastprice`, `usdc.allowance`, `usdc.balance`, `getEvents`). The server signs `attest` with the watcher keys and `settle` with the settlement key.
+
+## Decisions made here
+
+1. `Health` is flat, with the fields of §4.
+2. Stroops and Gaian decimals travel as strings; ids as numbers; times as milliseconds.
+3. The Origin check covers every `POST` route except the tick, not only `/api/send`.
+4. The server's own error codes and the HTTP statuses of §3. Gaian codes other than the three named ones become `UPSTREAM`.
+5. RPC allow-list of nine methods; a blocked method gets JSON-RPC error `-32601` with HTTP 200; batches are refused.
+6. `/api/send` with `{ xdr }` accepts only an envelope with exactly one `invokeHostFunction` operation.
+7. `/api/feed`: `days` 1–7; raw feed values; `emsc` only when it agrees within the registry tolerances; `txHash` may be `null`.
+8. `TickResponse` and `RateResponse` shapes.
+9. `PayQuoteResponse` adds `quoteId`, `expiresAtMs`, `amountStroops`, `beneficiaryName`, `country`, `fiatCurrency`, `fiatAmount` to the Gaian fee and rate fields.
+10. `order_ref` is the Gaian order id. `PayOrderResponse` returns `amountStroops` so the web does no decimal math.
+11. `PayStatusResponse` adds `spendId` and `paymentTxHash` to the ARCHITECTURE fields.
+12. The server is stateless. It finds a spend by reading `spent` events and matching `order_ref`.
+13. Terminal Gaian labels: `completed` → paid; `failed`, `expired` → refund. Only the number `10` is verified, so the server decides by label.
+14. The web polls every 2 s.
+15. `/api/demo/family` is reserved and answers 404.
+16. zod schema names: type name in camelCase plus `Schema`.
+
+## Open questions
+
+1. SPEC INV-3 says `/api/send` forwards calls to "our two contracts". ARCHITECTURE lists only five `line` functions. No browser flow calls the registry. This file follows ARCHITECTURE.
+2. SPEC AC-11 says the web simulates `preview` before it asks Gaian for an order. ARCHITECTURE "Flows" puts the simulation inside `/api/pay/quote`, on the server. This file follows ARCHITECTURE; the result still arrives before the order.
+3. SPEC §3.2 lists USGS and EMSC events on `/`. ARCHITECTURE's `feeds{usgs, emsc?}` has no place for an EMSC-only event. This file follows ARCHITECTURE: EMSC-only events are not listed.
+4. SPEC §3.2 wants the Gaian payment hash for every spend on `/line/:id`. ARCHITECTURE's status response has no such field; `paymentTxHash` was added. With no store, the server must get `encodedTransaction` again from Gaian's `GET /api/v2/orders/{id}`, both to sign in `/api/pay/send` and to compute this hash [unverified]. If Gaian does not return it, `/api/pay/order` must return the XDR and `/api/pay/send` must take it back; the INV-9 checks still hold.
+5. Gaian's XDR fixes the settlement account's sequence number. Any other transaction sourced from that account between `orders` and `/api/pay/send` (a `settle` for an earlier spend, a second order) makes the XDR invalid. Proposal: `settle` transactions use a watcher account as source and the settlement key signs only the authorization entry. Neither SPEC nor ARCHITECTURE covers this.
+6. The exact response body that `smart-account-kit` 0.11.1 expects from its `relayerUrl`, and whether the kit ever calls RPC `sendTransaction` itself, were not checked here. Day-1 check 6 answers both; §6 step 4 and §5 then get the exact text.
+7. Which Gaian call takes `x-sandbox-outcome` is not verified. If it is `verify`, `simulate` must move from `/api/pay/order` to `/api/pay/send`.
+8. `line.settle` runs only when someone calls `GET /api/pay/:orderId`. If mom closes the page, the spend stays `Pending` and the USDC stays in the settlement account. Should the tick also sweep pending spends?
+9. TASKS.md drops the stretch from the start; ARCHITECTURE still lists `/api/demo/family` and `DEMO_PAYER_SECRETS`. They are kept here as reserved names.
