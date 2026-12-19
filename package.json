@@ -1,0 +1,27 @@
+{
+  "name": "standby",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "workspaces": [
+    "packages/*",
+    "server",
+    "web"
+  ],
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p web/tsconfig.json",
+    "test": "vitest run",
+    "lint:deps": "depcruise api packages server web --config .dependency-cruiser.cjs",
+    "build": "npm run build -w web",
+    "verify": "bash scripts/verify"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "dependency-cruiser": "^18.9.1",
+    "typescript": "6.0.3",
+    "vitest": "^5.1.2"
+  }
+}
