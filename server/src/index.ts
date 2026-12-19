@@ -1,6 +1,7 @@
 // The server's only entry: handle(Request) → Response. The Vercel function and the dev
 // runner both call it. Routes so far: GET /api/health, POST /api/rpc, POST /api/send,
-// GET /api/feed, POST /api/watch/tick.
+// GET /api/feed, POST /api/watch/tick, GET /api/rate, POST /api/pay/quote, /api/pay/order,
+// /api/pay/send, GET /api/pay/:orderId.
 import { createHash, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { z } from "zod";
@@ -8,6 +9,8 @@ import { z } from "zod";
 // .js in place, so a package whose "exports" points at a .ts file does not load there.
 import { feedQuerySchema, type ErrorCode, type Health } from "../../packages/api/src/index.ts";
 import { createFeed } from "./feed/index.ts";
+import { createGaian } from "./gaian/index.ts";
+import { chainNotDeployed, createPaymentRpc, createPayout, createSettlementSigner, type PayoutDeps } from "./payout/index.ts";
 import { relaySend, type RelayDeps, type SendAllowList } from "./relay/index.ts";
 import { createRpcSend, DEFAULT_RPC_URL, proxyRpc, type RpcSend } from "./rpc-proxy/index.ts";
 import { tick, UpstreamError, type WatchDeps } from "./watch/index.ts";
@@ -22,12 +25,15 @@ export type Deps = WatchDeps & {
   tickToken: string | undefined;
   contractIds: () => Promise<ContractIds>;
   relay: RelayDeps;
+  payout: PayoutDeps;
 };
 
 const DEPLOYMENTS_FILE = new URL("../../deployments/testnet.json", import.meta.url);
 
 /** The public ids the server uses from deployments/testnet.json; all null until the first deploy writes it. */
-export async function readDeployment(file: URL = DEPLOYMENTS_FILE): Promise<ContractIds & SendAllowList> {
+export async function readDeployment(
+  file: URL = DEPLOYMENTS_FILE,
+): Promise<ContractIds & SendAllowList & { usdcSac: string | null; settlement: string | null }> {
   let ids: Record<string, unknown> = {};
   try {
     ids = JSON.parse(await readFile(file, "utf8"));
@@ -41,6 +47,8 @@ export async function readDeployment(file: URL = DEPLOYMENTS_FILE): Promise<Cont
     quakeRegistry: id(ids.quakeRegistry),
     accountWasmHash: id(smartAccount?.accountWasmHash),
     webauthnVerifier: id(smartAccount?.webauthnVerifier),
+    usdcSac: id(ids.usdcSac),
+    settlement: id(ids.settlement),
   };
 }
 
@@ -67,8 +75,8 @@ async function health(deps: Deps): Promise<Response> {
     network: "testnet",
     latestLedger: ledger,
     ...(await deps.contractIds()),
-    // Note: always null. Reading the settlement account's USDC trustline needs the
-    // Stellar SDK, which arrives with server/payout; fill it in there.
+    // Note: always null. `usdc.balance(settlement)` is a chain read, and the chain port of
+    // server/payout has no implementation before the contracts and bindings exist; fill it in then.
     settlementUsdc: null,
   };
   return Response.json(body);
@@ -89,8 +97,21 @@ function isBearer(header: string | null, token: string | undefined): boolean {
 // `bearer`: the route takes the tick token and no Origin, because a scheduler calls it, not a browser.
 type Route = { method: string; bearer?: true; run: (request: Request) => Promise<Response> };
 
+/** GET /api/pay/:orderId, the one path with a parameter: the order id, or undefined for any other path. */
+function payOrderId(pathname: string): string | undefined {
+  const segment = /^\/api\/pay\/([^/]+)$/.exec(pathname)?.[1];
+  try {
+    return segment === undefined ? undefined : decodeURIComponent(segment);
+  } catch {
+    return undefined; // a broken percent-escape names no order
+  }
+}
+
 export function createHandler(deps: Deps): (request: Request) => Promise<Response> {
   const feed = createFeed(deps);
+  const pay = createPayout(deps.payout);
+  // A body that is not JSON reaches the route's schema as undefined and is answered 400 there.
+  const json = (request: Request): Promise<unknown> => request.json().catch(() => undefined);
   const routes: Record<string, Route> = {
     "/api/health": { method: "GET", run: () => health(deps) },
     "/api/rpc": { method: "POST", run: (request) => proxyRpc(request, deps.rpc) },
@@ -104,10 +125,16 @@ export function createHandler(deps: Deps): (request: Request) => Promise<Respons
       },
     },
     "/api/watch/tick": { method: "POST", bearer: true, run: async () => Response.json(await tick(deps)) },
+    "/api/rate": { method: "GET", run: (request) => pay.rate(Object.fromEntries(new URL(request.url).searchParams)) },
+    "/api/pay/quote": { method: "POST", run: async (request) => pay.quote(await json(request)) },
+    "/api/pay/order": { method: "POST", run: async (request) => pay.order(await json(request)) },
+    "/api/pay/send": { method: "POST", run: async (request) => pay.send(await json(request)) },
   };
   return async (request) => {
     const { pathname } = new URL(request.url);
-    const route = routes[pathname];
+    const orderId = payOrderId(pathname);
+    // A fixed path wins over the parameter, so no order can be named "quote", "order" or "send".
+    const route = routes[pathname] ?? (orderId === undefined ? undefined : { method: "GET", run: () => pay.status(orderId) });
     if (!route) return errorResponse(404, "NOT_FOUND", `No route for ${pathname}`);
     if (request.method !== route.method) {
       return errorResponse(405, "METHOD_NOT_ALLOWED", `${pathname} accepts ${route.method} only`);
@@ -139,6 +166,8 @@ export function allowedOriginFrom(env: Record<string, string | undefined>): stri
   return env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${env.VERCEL_PROJECT_PRODUCTION_URL}` : undefined;
 }
 
+const { GAIAN_API_KEY: gaianKey, GAIAN_API_SECRET: gaianSecret } = process.env;
+
 export const handle: (request: Request) => Promise<Response> = createHandler({
   rpc: createRpcSend(process.env.STELLAR_RPC_URL || DEFAULT_RPC_URL),
   // The dev runner sets ALLOWED_ORIGIN to the Vite origin.
@@ -159,4 +188,16 @@ export const handle: (request: Request) => Promise<Response> = createHandler({
   // packages/chain has the registry bindings: build the port from deployments/testnet.json and
   // the two watcher secrets, and keep null while that file names no registry.
   quakeChain: null,
+  payout: {
+    gaian: gaianKey && gaianSecret ? createGaian({ apiKey: gaianKey, apiSecret: gaianSecret }) : null,
+    gaianUserId: process.env.GAIAN_USER_ID || undefined,
+    // The contracts are not on testnet and packages/chain does not exist yet: every chain call
+    // fails, so the pay routes answer 500 INTERNAL. The bindings replace this one line.
+    chain: chainNotDeployed,
+    deployment: readDeployment,
+    // The payment goes straight to STELLAR_RPC_URL, not through the /api/rpc allow-list.
+    payments: createPaymentRpc(createRpcSend(process.env.STELLAR_RPC_URL || DEFAULT_RPC_URL)),
+    // The settlement seed is read here, once, and lives only inside the signer.
+    sign: createSettlementSigner(process.env.SETTLEMENT_SECRET),
+  },
 });

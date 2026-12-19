@@ -17,6 +17,13 @@
 | `POST /api/watch/tick` | `TickResponse`: what this tick attested, confirmed and failed to attest. Needs the Bearer token, takes no body. `502 UPSTREAM` when USGS or the registry fails, and always while no registry is deployed, which is the case until `packages/chain` has the bindings. See [watch.md](watch.md). |
 | `POST /api/rpc` | JSON-RPC pass-through to `STELLAR_RPC_URL` (default: the public testnet RPC). Forwarded methods: `getEvents`, `getFeeStats`, `getHealth`, `getLatestLedger`, `getLedgerEntries`, `getLedgers`, `getNetwork`, `getTransaction`, `getTransactions`, `getVersionInfo`, `simulateTransaction`. Any other method, `sendTransaction` included, gets `403`; a batch gets `400`; an upstream failure gets `502`. All three carry a JSON-RPC `error` object. |
 | `POST /api/send` | The fee relay for passkey transactions: write allow-list, then OpenZeppelin Channels testnet. See [relay.md](relay.md). |
+| `GET /api/rate?country=PH` | `RateResponse`: Gaian's exchange rate for the country. `400` without a two-letter upper-case code, `502 UPSTREAM` when Gaian fails. See [payout.md](payout.md). |
+| `POST /api/pay/quote` | `PayQuoteResponse`: Gaian `parseQr` and `quote`, then a simulation of `line.preview`; a contract error answers `409` with its name before any order. |
+| `POST /api/pay/order` | `PayOrderResponse`: Gaian places the order; an order whose transaction the settlement key would refuse is answered `502` before mom spends. |
+| `POST /api/pay/send` | `PaySendResponse`: spend checks (`409 SPEND_MISMATCH`), XDR checks (`409 XDR_MISMATCH`), then the settlement key signs Gaian's transaction unchanged, the server submits it to `STELLAR_RPC_URL` and calls Gaian `verify`. Safe to repeat. |
+| `GET /api/pay/:orderId` | `PayStatusResponse`: the Gaian status and the spend on-chain; settles when Gaian completed and our payment landed, refunds when Gaian closed the order and our payment cannot land, answers `review` for a closed order whose payment landed or whose XDR is gone. The one path with a parameter: a fixed path wins over it, and a deeper path is `404`. |
+
+`500 INTERNAL`: on all five without the Gaian keys; on `/api/pay/*` while `deployments/testnet.json` names no `line`, `usdcSac` or `settlement`; on the three that read the chain while the port is `chainNotDeployed` (as wired until `packages/chain` exists); on `send` when `SETTLEMENT_SECRET` is missing or is not the deployment's `settlement`.
 
 Other errors are `{ error: { code, message } }` with `404 NOT_FOUND`, `405 METHOD_NOT_ALLOWED`, `403 FORBIDDEN_ORIGIN`, `401 UNAUTHORIZED` or `500 INTERNAL`. A route that throws the `UpstreamError` of `src/watch/` is answered with `502 UPSTREAM` and the error's message.
 
@@ -30,6 +37,7 @@ Other errors are `{ error: { code, message } }` with `404 NOT_FOUND`, `405 METHO
 - `src/watch/`: the tick, the feed loader and the chain port `QuakeChain` ([watch.md](watch.md)).
 - `src/feed/`: `createFeed`, the data of `GET /api/feed` ([feed.md](feed.md)).
 - `src/quake/`: the pure core under both ([quake.md](quake.md)).
+- `src/payout/`: `/api/rate` and `/api/pay/*`, the settlement key and the chain port `ChainPort` ([payout.md](payout.md)).
 
 **Import rules.**
 - Relative imports carry the `.ts` extension. Node runs the dev runner without a build step, and `rewriteRelativeImportExtensions` turns them into `.js` when Vercel compiles the function.
