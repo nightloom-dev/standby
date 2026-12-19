@@ -20,3 +20,4 @@ __pycache__/
 .beads-credential-key
 .beads/proxieddb/
 *.gate.lock*
+test_snapshots/

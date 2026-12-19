@@ -1,15 +1,16 @@
 [package]
 name = "quake-registry"
-version = "0.1.0"
-edition = "2021"
-publish = false
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Registry of confirmed earthquakes"
 
 [lib]
 crate-type = ["lib", "cdylib"]
 doctest = false
 
-[dependencies]
-soroban-sdk = { workspace = true }
-
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }
+
+[dependencies]
+soroban-sdk = { workspace = true }
