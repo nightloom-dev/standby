@@ -36,11 +36,13 @@ export type FeedQuake = z.infer<typeof feedQuakeSchema>;
 export const feedResponseSchema = z.object({ quakes: z.array(feedQuakeSchema) });
 export type FeedResponse = z.infer<typeof feedResponseSchema>;
 
-/** What one tick attested and which quake ids it confirmed. */
+const feedNameSchema = z.enum(["usgs", "emsc"]);
+
+/** What one tick attested, which quake ids it confirmed and which attestations failed. */
 export const tickResponseSchema = z.object({
-  attested: z.array(
-    z.object({ quakeId: z.string(), feed: z.enum(["usgs", "emsc"]), txHash: txHashSchema }),
-  ),
+  attested: z.array(z.object({ quakeId: z.string(), feed: feedNameSchema, txHash: txHashSchema })),
   confirmed: z.array(z.string()),
+  // A failed attestation does not stop the tick; the next tick tries it again.
+  failed: z.array(z.object({ quakeId: z.string(), feed: feedNameSchema, message: z.string() })),
 });
 export type TickResponse = z.infer<typeof tickResponseSchema>;
