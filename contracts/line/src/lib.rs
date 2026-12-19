@@ -115,12 +115,12 @@ pub enum Error {
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Quake {
+    pub mag_x10: u32,
+    pub depth_m: u32,
     pub quake_id: String,
     pub time_ms: u64,
     pub lat_e6: i32,
     pub lon_e6: i32,
-    pub depth_m: u32,
-    pub mag_x10: u32,
 }
 
 #[contractclient(name = "RegistryClient")]
