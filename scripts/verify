@@ -1,69 +1,192 @@
-#!/usr/bin/env bash
-# Every machine check of the repo. CI runs exactly this script.
-# Prints one line per step and stops at the first failure, showing that step's output.
-set -euo pipefail
-cd "$(dirname "$0")/.."
+#!/usr/bin/env python3
+"""Standby verification suite. Exits 0 when all enabled checks pass.
 
-step() {
-  local name=$1 log
-  shift
-  log=$(mktemp)
-  if "$@" >"$log" 2>&1; then
-    echo "ok    $name"
-    rm -f "$log"
-  else
-    echo "FAIL  $name"
-    cat "$log"
-    rm -f "$log"
-    exit 1
-  fi
-}
+Usage:
+  scripts/verify                 run all checks (typecheck, tests, build, invariants, contracts)
+  scripts/verify --fast          run quick checks only (skip production build, bundle scan, wasm build)
+  scripts/verify --only a,b      run only the named checks
+  scripts/verify --skip a,b      skip the named checks
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
 
-# Succeeds only when the pattern is in none of the given tracked or not-yet-committed files.
-# Prints file names only, so a hit never copies a secret into the CI log.
-# This script and the lockfile (integrity hashes) are never searched.
-absent() {
-  local pattern=$1 status=0
-  shift
-  git grep --untracked -lIE "$pattern" -- "$@" ':!scripts/verify' ':!package-lock.json' || status=$?
-  [[ $status -eq 1 ]] # 0 = found, 1 = not found, anything else = git failed
-}
+ROOT = Path(__file__).resolve().parent.parent
+ADR_DIR = ROOT / "docs" / "architecture" / "adr"
+CI = bool(os.environ.get("CI"))
+BUILTIN = {"invariants", "deps-allowlist"}
 
-step "typecheck" npm run --silent typecheck
-step "test" npm run --silent test
-step "lint:deps" npm run --silent lint:deps
-step "build web" npm run --silent build
-step "scan-bundle self-test" node scripts/scan-bundle.mjs --self-test
-step "scan-bundle web/dist (AC-12)" node scripts/scan-bundle.mjs web/dist
 
-# INV-1: testnet only. docs/spec states the rule, so it is the one place allowed to name these.
-step "INV-1 testnet only" absent \
-  'Public Global Stellar Network|[Mm][Aa][Ii][Nn][Nn][Ee][Tt]|[Pp][Uu][Bb][Nn][Ee][Tt]|Networks\.PUBLIC|horizon\.stellar\.org|api\.gaian\.network' \
-  . ':!docs/spec'
+def run(cmd, cwd=ROOT, timeout=1800):
+    shell = isinstance(cmd, str)
+    p = subprocess.run(
+        cmd,
+        cwd=cwd,
+        shell=shell,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        timeout=timeout,
+    )
+    return p.returncode, p.stdout
 
-# INV-5: port 3000 is never used.
-step "INV-5 no port 3000 in config" absent '(^|[^0-9])3000([^0-9]|$)' \
-  '*package.json' 'vercel.json' '*.config.*' 'server/dev.ts' '.github'
-step "INV-5 no vercel dev, no :3000 in code" absent 'vercel dev|:3000([^0-9]|$)' \
-  web server api e2e scripts '*package.json'
 
-# AC-12: a VITE_ variable is inlined into the bundle, so none may be named like a secret.
-# Checked in the sources: the built bundle no longer carries the variable's name.
-step "AC-12 no secret-named VITE_ variable" absent 'VITE_[A-Z0-9_]*(KEY|SECRET|TOKEN)' web api packages .github vercel.json
+def git(*args):
+    rc, out = run(["git", *args])
+    return out.strip() if rc == 0 else ""
 
-# INV-2: Stellar secret seeds, private key blocks, GitHub tokens.
-step "no secrets in tracked files" absent \
-  '(^|[^A-Z2-7])S[A-Z2-7]{55}([^A-Z2-7]|$)|-----BEGIN [A-Z ]*PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{50,}|(GAIAN_API_KEY|GAIAN_API_SECRET|CHANNELS_API_KEY|TICK_TOKEN|VERCEL_TOKEN|[A-Z_]*_SECRETS?)=["'"'"']?[A-Za-z0-9_.+/-]{8,}' \
-  .
 
-# ---- Rust: owner A extends this block (contract build, circuits) ----
-if [[ -f Cargo.toml ]] && command -v cargo >/dev/null; then
-  step "cargo fmt" cargo fmt --all --check
-  step "cargo clippy" cargo clippy --workspace --all-targets -- -D warnings
-  step "cargo test" cargo test --workspace
-else
-  echo "skip  rust (no Cargo.toml at the root, or cargo is not installed)"
-fi
-# ---- end of the Rust block ----
+def check_invariants():
+    f = ROOT / "docs" / "architecture" / "INVARIANTS.md"
+    if not f.is_file():
+        return ["missing docs/architecture/INVARIANTS.md"]
+    depcruise = "".join(p.read_text() for p in ROOT.glob(".dependency-cruiser.*") if p.is_file())
+    errs = []
+    for line in f.read_text().splitlines():
+        m = re.match(r"\s*-\s*\*\*(INV-\d+)\*\*", line)
+        if not m:
+            continue
+        inv = m.group(1)
+        chk = re.search(r"check:\s*`?([\w-]+):([^\s`]+)", line)
+        if not chk:
+            errs.append(f"{inv}: missing automated check (`check: ...`)")
+            continue
+        kind, arg = chk.groups()
+        ok = {
+            "verify": lambda: arg in BUILTIN,
+            "depcruise": lambda: bool(re.search(rf"name:\s*['\"]{re.escape(arg)}['\"]", depcruise)),
+            "test": lambda: (ROOT / arg).exists(),
+            "deny": lambda: (ROOT / arg).exists(),
+        }.get(kind, lambda: False)()
+        if not ok:
+            errs.append(f"{inv}: check target `{kind}:{arg}` not found")
+    return errs
 
-echo "verify: all steps passed"
+
+def manifest_deps():
+    deps = {}
+    files = git("ls-files", "--cached", "--others", "--exclude-standard", "--", "*package.json", "*Cargo.toml")
+    for rel in files.splitlines():
+        f = ROOT / rel
+        if not f.is_file():
+            continue
+        if f.name == "package.json":
+            data = json.loads(f.read_text())
+            for sec in ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies"):
+                for name in data.get(sec) or {}:
+                    deps.setdefault(name, rel)
+        else:
+            data = tomllib.loads(f.read_text())
+            tables = [data, data.get("workspace", {}), *(data.get("target") or {}).values()]
+            for t in tables:
+                for sec in ("dependencies", "dev-dependencies", "build-dependencies"):
+                    for name, spec in (t.get(sec) or {}).items():
+                        if not (isinstance(spec, dict) and (spec.get("path") or spec.get("workspace"))):
+                            deps.setdefault(name, rel)
+    return deps
+
+
+def check_deps_allowlist():
+    f = ROOT / "docs" / "architecture" / "deps.allow"
+    allow, errs = {}, []
+    for line in (f.read_text().splitlines() if f.is_file() else []):
+        parts = line.split("#", 1)[0].split()
+        if len(parts) >= 2:
+            allow[parts[0]] = parts[1]
+    for name, adr in allow.items():
+        num = re.fullmatch(r"ADR-(\d{4})", adr)
+        if not num or not list(ADR_DIR.glob(f"{num.group(1)}-*.md")):
+            errs.append(f"deps.allow: `{name}` references missing {adr}")
+    for name, where in sorted(manifest_deps().items()):
+        if name not in allow:
+            errs.append(f"{where}: dependency `{name}` is not listed in docs/architecture/deps.allow")
+    return errs
+
+
+def cmd_step(cmd, tool=None, when=None):
+    def check():
+        if when and not (ROOT / when).exists():
+            return None, f"no {when}"
+        if tool and not shutil.which(tool):
+            if CI:
+                return [f"`{tool}` is required in CI but not installed"], None
+            return None, f"`{tool}` not installed"
+        rc, out = run(cmd)
+        if rc == 0:
+            return [], None
+        tail = "\n".join(out.rstrip().splitlines()[-40:])
+        return [f"`{cmd}` exited {rc}\n{tail}"], None
+
+    return check
+
+
+STEPS = [
+    ("invariants", True, lambda: (check_invariants(), None)),
+    ("deps-allowlist", True, lambda: (check_deps_allowlist(), None)),
+    ("typecheck", True, cmd_step("npm run -s typecheck")),
+    ("test", True, cmd_step("npm run -s test")),
+    ("arch", True, cmd_step("npm run -s lint:deps")),
+    ("spec-invariants", True, cmd_step("scripts/invariants")),
+    ("build", False, cmd_step("npm run -s build")),
+    (
+        "scan-bundle",
+        False,
+        cmd_step("node scripts/scan-bundle.mjs --self-test && node scripts/scan-bundle.mjs web/dist"),
+    ),
+    ("secrets", True, cmd_step("gitleaks git --no-banner --redact .", tool="gitleaks")),
+    ("rust-fmt", True, cmd_step("cargo fmt --all --check", tool="cargo", when="Cargo.toml")),
+    (
+        "rust-lint",
+        True,
+        cmd_step("cargo clippy -q --workspace --all-targets -- -D warnings", tool="cargo", when="Cargo.toml"),
+    ),
+    ("rust-test", True, cmd_step("cargo test -q --workspace", tool="cargo", when="Cargo.toml")),
+    ("contract-build", False, cmd_step("stellar contract build", tool="stellar", when="Cargo.toml")),
+    ("rust-deadcode", False, cmd_step("cargo machete", tool="cargo-machete", when="Cargo.toml")),
+]
+
+
+def main(argv):
+    if "-h" in argv or "--help" in argv:
+        print(__doc__)
+        return 0
+    only = set(argv[argv.index("--only") + 1].split(",")) if "--only" in argv else None
+    skip = set(argv[argv.index("--skip") + 1].split(",")) if "--skip" in argv else None
+    fast = "--fast" in argv
+
+    print(f"verify{' --fast' if fast else ''}")
+    failed, skipped = [], []
+    for name, is_fast, fn in STEPS:
+        if only and name not in only:
+            continue
+        if skip and name in skip:
+            skipped.append(f"{name} (--skip)")
+            continue
+        if fast and not is_fast:
+            skipped.append(name)
+            continue
+        errs, reason = fn()
+        if errs is None:
+            print(f"  - {name}: skipped ({reason})")
+            skipped.append(f"{name} ({reason})")
+        elif errs:
+            failed.append(name)
+            print(f"  ✗ {name}")
+            for e in errs:
+                print("      " + e.replace("\n", "\n      "))
+        else:
+            print(f"  ✓ {name}")
+
+    if skipped:
+        print("verify: skipped: " + ", ".join(skipped))
+    print("verify: " + ("FAILED — " + ", ".join(failed) if failed else "passed"))
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

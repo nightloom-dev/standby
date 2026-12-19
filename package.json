@@ -16,7 +16,7 @@
     "test": "vitest run --exclude 'e2e/**'",
     "lint:deps": "depcruise api packages server web --config .dependency-cruiser.cjs",
     "build": "npm run build -w web",
-    "verify": "bash scripts/verify"
+    "verify": "scripts/verify"
   },
   "devDependencies": {
     "@playwright/test": "1.66.1",

@@ -1,4 +1,4 @@
-node_modules/
+node_modules
 dist/
 target/
 .env
@@ -7,3 +7,5 @@ target/
 .vercel/
 test-results/
 playwright-report/
+__pycache__/
+test_snapshots/
