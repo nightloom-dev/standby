@@ -46,7 +46,7 @@ e2e files: `e2e/ac-NN.spec.ts` (U8); planned files are marked *planned*.
 - U: `cargo test -p share-split` *planned (N2)*.
 
 ### AC-10: Refund (M2)
-- Then: a terminal failed/cancelled/expired order whose payment cannot land → one `settle(paid=false)` returns each share, the line's used amount is restored, UI shows "Refunded"; a landed payment or lost XDR → "needs review".
+- Then: a terminal failed/cancelled/expired order whose payment cannot land → one `settle(paid=false)` returns each share, the line's used amount is restored, UI shows "Refunded"; a `failed` payout after our payment landed → `settle(paid=false)` from the settlement account and the receipt says Standby advanced the refund (DAY1.md, check 1c); cancelled or expired with a landed payment, or a lost XDR → "needs review".
 - U: `server/src/payout/status.test.ts`, `server/src/payout/index.test.ts`; `cargo test -p line` *planned*. L, P: `e2e/ac-10.spec.ts` *planned*.
 
 ### AC-11: Limits (M1)
