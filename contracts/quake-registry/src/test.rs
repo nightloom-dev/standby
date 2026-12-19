@@ -39,10 +39,15 @@ fn qid(t: &T, id: &str) -> String {
     String::from_str(&t.env, id)
 }
 
+fn with_usgs(threshold: u32) -> T {
+    let t = setup(threshold);
+    t.c.attest(&t.usgs, &rd(&t.env, "q1", symbol_short!("usgs"), "q1"));
+    t
+}
+
 #[test]
 fn two_feeds_agree_confirm() {
-    let t = setup(2);
-    t.c.attest(&t.usgs, &rd(&t.env, "q1", symbol_short!("usgs"), "q1"));
+    let t = with_usgs(2);
     assert!(t.c.get(&qid(&t, "q1")).is_none());
     let mut e = rd(&t.env, "q1", symbol_short!("emsc"), "e1");
     e.time_ms += 60_000;
@@ -61,8 +66,7 @@ fn two_feeds_agree_confirm() {
 
 #[test]
 fn one_feed_not_confirmed() {
-    let t = setup(2);
-    t.c.attest(&t.usgs, &rd(&t.env, "q1", symbol_short!("usgs"), "q1"));
+    let t = with_usgs(2);
     assert!(t.c.get(&qid(&t, "q1")).is_none());
     assert_eq!(t.c.readings(&qid(&t, "q1")).len(), 1);
     assert_eq!(t.c.readings(&qid(&t, "none")).len(), 0);
@@ -70,15 +74,13 @@ fn one_feed_not_confirmed() {
 
 #[test]
 fn threshold_one_usgs_only() {
-    let t = setup(1);
-    t.c.attest(&t.usgs, &rd(&t.env, "q1", symbol_short!("usgs"), "q1"));
+    let t = with_usgs(1);
     assert!(t.c.get(&qid(&t, "q1")).is_some());
 }
 
 #[test]
 fn disagreeing_reading_refused() {
-    let t = setup(2);
-    t.c.attest(&t.usgs, &rd(&t.env, "q1", symbol_short!("usgs"), "q1"));
+    let t = with_usgs(2);
     let base = rd(&t.env, "q1", symbol_short!("emsc"), "e1");
     let mut cases = std::vec![base.clone(), base.clone(), base.clone(), base];
     cases[0].time_ms += 60_001;
@@ -126,8 +128,7 @@ fn same_emsc_source_under_second_quake_refused() {
 
 #[test]
 fn first_reading_wins() {
-    let t = setup(2);
-    t.c.attest(&t.usgs, &rd(&t.env, "q1", symbol_short!("usgs"), "q1"));
+    let t = with_usgs(2);
     let mut rev = rd(&t.env, "q1", symbol_short!("usgs"), "q1");
     rev.mag_x10 = 70;
     t.c.attest(&t.usgs, &rev);
