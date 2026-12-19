@@ -21,10 +21,21 @@ export async function open(page: Page, path: string): Promise<void> {
   await page.goto(`/preview${path}`);
 }
 
+export async function mapsDrawn(page: Page): Promise<void> {
+  for (const map of await page.locator(".map__canvas").all()) await expect(map).not.toHaveAttribute("data-state", "loading");
+}
+
+/** AC-14: axe finds no serious or critical violation on the page as it stands. */
+export async function expectNoGraveViolations(page: Page): Promise<void> {
+  const { violations } = await new AxeBuilder({ page }).analyze();
+  const grave = violations.filter(({ impact }) => impact === "serious" || impact === "critical");
+  expect(grave.map(({ id, nodes }) => `${id}: ${nodes.map((node) => node.target.join(" ")).join(", ")}`)).toEqual([]);
+}
+
 /** A full-page shot once every map has drawn; toasts (fixed to the viewport) are left out. */
 async function shot(page: Page, name: string): Promise<void> {
   const width = page.viewportSize()?.width ?? 0;
-  for (const map of await page.locator(".map__canvas").all()) await expect(map).not.toHaveAttribute("data-state", "loading");
+  await mapsDrawn(page);
   // From the top, so the sticky header sits where it belongs in the stitched shot.
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.waitForTimeout(400);
@@ -64,9 +75,7 @@ export async function check(page: Page, name: string | null): Promise<void> {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   expect(overflow, "the page scrolls sideways").toBeLessThanOrEqual(0);
   await expectNothingClipped(page);
-  const { violations } = await new AxeBuilder({ page }).analyze();
-  const grave = violations.filter(({ impact }) => impact === "serious" || impact === "critical");
-  expect(grave.map(({ id, nodes }) => `${id}: ${nodes.map((node) => node.target.join(" ")).join(", ")}`)).toEqual([]);
+  await expectNoGraveViolations(page);
   if (name !== null) await shot(page, name);
 }
 
