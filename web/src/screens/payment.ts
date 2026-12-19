@@ -1,10 +1,10 @@
 // Mom's payment, step by step (server-api.md §7): order, spend, send, then Gaian's status.
 // A step that is done stays done, so a retry runs only what is left. An order is signed at most
-// once: after a signature that failed for any reason but a closed prompt, the web only watches
-// for the spend until that signature has expired. If it never lands, the order is dead and a new
+// once: after a signature that failed in a way that may have landed, the web only watches for
+// the spend until that signature has expired. If it never lands, the order is dead and a new
 // quote starts over, so there is never a second spend for one order_ref.
 import type { PayOrderResponse, PayStatusResponse } from "@standby/api";
-import { PortError, type Ports, SIGNATURE_LEDGERS, type Spend } from "../ports.ts";
+import { PortError, type PortErrorCode, type Ports, SIGNATURE_LEDGERS, type Spend } from "../ports.ts";
 
 export const POLL_MS = 2000;
 /** How long the screen waits for Gaian before it shows the receipt as still working. */
@@ -16,6 +16,24 @@ const SEND_TRIES = 3;
 /** getEvents can lag the latest ledger: the watch waits this much past a signature's expiry. */
 const LAG_LEDGERS = 12;
 const FINAL: readonly PayStatusResponse["outcome"][] = ["paid", "refunded", "review"];
+/**
+ * Sign failures that prove the spend can never land (docs/modules/web.md has the table): the
+ * prompt was closed, there is no wallet or no wallet port, the simulation before the passkey
+ * refused the call (line.md §6), or /api/send refused it with 403 and forwarded nothing. Any other
+ * failure may have landed.
+ */
+const NEVER_SENT: ReadonlySet<unknown> = new Set<PortErrorCode>([
+  "CANCELLED",
+  "NO_WALLET",
+  "UNAVAILABLE",
+  "RELAY_REFUSED",
+  "NotFound",
+  "LineClosed",
+  "OverLimit",
+  "InsufficientLine",
+  "StaleRate",
+  "UnknownCurrency",
+]);
 
 /** What has happened so far; the screen keeps one per quote and lists it as it fills. */
 export type Payment = {
@@ -100,11 +118,12 @@ export async function pay(
     try {
       payment.spendTxHash = (await ports.wallet.signAndSubmit({ fn: "spend", lineId, amount: amountStroops, orderRef: orderId })).txHash;
     } catch (cause) {
-      // Only a closed prompt is sure to have signed nothing. A relay timeout can still land.
-      // The code is read off any error, so a WalletError counts as well as a PortError.
-      if (cause instanceof Error && "code" in cause && cause.code === "CANCELLED") {
+      // The code is read off any error, so a WalletError counts as well as a PortError. A spend
+      // that can never land frees the order; anything else, a relay timeout say, is watched for.
+      const code = cause instanceof Error && "code" in cause ? cause.code : null;
+      if (NEVER_SENT.has(code)) {
         payment.watchUntil = null;
-        throw cause;
+        throw cause instanceof PortError ? cause : new PortError(code as PortErrorCode, (cause as Error).message);
       }
     }
   }
@@ -126,11 +145,18 @@ export async function pay(
       }
     };
     let sent = await send();
+    // A send that answers has our payment in a ledger: keep it before anything else can fail.
+    payment.paymentTxHash = sent.paymentTxHash;
+    onStep("send");
     for (let tries = 1; sent.verify.status === 0 && tries < SEND_TRIES && alive(); tries += 1) {
       await sleep(POLL_MS);
-      sent = await send();
+      // A repeat only asks Gaian's verify again, so one that fails ends the repeats: the poll decides.
+      try {
+        sent = await send();
+      } catch {
+        break;
+      }
     }
-    payment.paymentTxHash = sent.paymentTxHash;
   }
 
   onStep("poll");

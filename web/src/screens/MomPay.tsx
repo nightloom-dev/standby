@@ -108,8 +108,9 @@ function Quote({
     };
   }, []);
   const left = Math.max(0, Math.ceil((quote.expiresAtMs - now) / 1000));
-  const expired = left === 0 && step === null;
   const signed = isSigned(payment.current);
+  // Before the passkey, or after a failure that sent nothing, an expired quote needs a new one.
+  const expired = left === 0 && (step === null || (error !== null && !signed));
   const code = error?.code;
   const note = zeroShareNote(quote.shares, data);
 

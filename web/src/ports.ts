@@ -157,6 +157,11 @@ export type Ports = {
     create(name: string): Promise<Wallet>;
     /** Restores this browser's session; with `prompt`, asks for a passkey. Rejects with NO_WALLET when there is none. */
     connect(options?: { prompt?: boolean }): Promise<Wallet>;
+    /**
+     * Simulates the call, has the passkey sign it and submits it. A line error name (line.md §6)
+     * means the simulation before the passkey refused the call and nothing else: mom's payment
+     * then signs the same order again. A contract error once the passkey has signed is FAILED.
+     */
     signAndSubmit(call: LineCall): Promise<Submitted>;
   };
 
