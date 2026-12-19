@@ -37,7 +37,7 @@ type ChainPort = {
 
 ## Routes
 
-**`GET /api/rate?country=PH`** → `RateResponse`. Takes the Gaian rate entry with this `country`, or the only entry when it names none; reads `fiatCurrency` or `currency`, `exchangeRate` or `rate` (the entry shape is unverified). Anything else → 502 `UPSTREAM`.
+**`GET /api/rate?country=PH`** → `RateResponse`. Takes the Gaian rate entry for `country`, or the only one; reads `fiatCurrency` or `currency`, `exchangeRate` or `rate` (the entry shape is unverified). Else → 502 `UPSTREAM`.
 
 **`POST /api/pay/quote`** → `PayQuoteResponse`. Body schema; `parseQr` (`isValid: false` → 422 `QR_INVALID`, no country → `UPSTREAM`); `quote` with `fromAddress` = settlement and the parsed country; `settlementAmount` to stroops, exact (finer than a stroop or not positive → `UPSTREAM`); simulate `line.preview(lineId, amountStroops)`: a contract error answers 409 with its name, before any order exists (AC-09, AC-11).
 
@@ -64,7 +64,7 @@ type ChainPort = {
 4. The payment was `FAILED` on-chain → 502 `UPSTREAM`. The order must be open (an allow-list): code `0` or `1` and label `pending` or `awaiting_deposit` (or no label); any other code, label or pair → 409 `CONFLICT`. `maxTime` passed → 409 `XDR_MISMATCH`. Then the signer checks the key (below), adds one signature to the unchanged transaction, and `submit` sends it. `sendTransaction` `ERROR` is success only if that same hash has landed meanwhile; otherwise it, `TRY_AGAIN_LATER`, a `FAILED` result or no ledger after 8 s → `UPSTREAM`.
 5. Gaian `verifyOrder(orderId, hash)`; its `status` is returned as is (0 = not seen yet: repeat the request).
 
-**`GET /api/pay/:orderId`** → `PayStatusResponse`. Gaian `order` (unknown → 404). The label is Gaian's `statusLabel`, else the documented label of `status`. The order's state counts only when code and label agree: open (`0`/`1` with `pending`/`awaiting_deposit`), completed (`10` with `completed`), closed (`20`, `21`, `22` with `failed`, `cancelled`, `expired`); any other pair is "other". `paymentTxHash` is the hash of Gaian's XDR when it passes the XDR checks and `getTransaction` says `SUCCESS`, else null. Our payment *cannot land* when Gaian's XDR passes the checks, `getTransaction` does not find it in a ledger, and now > `maxTime` + 60 s (the margin for the ledger's clock). No XDR that passes the checks proves nothing: `/api/pay/order` ran the same checks and a passing XDR keeps passing, so Gaian dropped or changed the fields, and the payment may have been signed. The spend is `spendByOrderRef(orderId)`; none → `pending`, `spendId: null`. A `Pending` spend:
+**`GET /api/pay/:orderId`** → `PayStatusResponse`. Gaian `order` (unknown → 404). The label is Gaian's `statusLabel`, else the documented label of `status`. The order's state counts only when code and label agree: open (`0`/`1` with `pending`/`awaiting_deposit`), completed (`10` with `completed`), closed (`20`, `21`, `22` with `failed`, `cancelled`, `expired`); any other pair is "other". `paymentTxHash` is the hash of Gaian's XDR when it passes the XDR checks and `getTransaction` says `SUCCESS`, else null. Our payment *cannot land* when Gaian's XDR passes the checks, `getTransaction` does not find it in a ledger, and now > `maxTime` + 60 s (margin for the ledger's clock). No XDR that passes the checks proves nothing: `/api/pay/order` ran the same checks and a passing XDR keeps passing, so Gaian dropped or changed the fields, and the payment may have been signed. The spend is `spendByOrderRef(orderId)`; none → `pending`, `spendId: null`. A `Pending` spend:
 
 | Order | Our payment | Action | `outcome` |
 | --- | --- | --- | --- |
@@ -72,10 +72,11 @@ type ChainPort = {
 | completed | not in a ledger | nothing; a warning is logged | `pending` |
 | closed | cannot land | `settle(paid = false)`, the refund (AC-10) | `refunded` |
 | closed | not in a ledger, can still land | nothing (a send may still be on its way) | `pending` |
-| closed | in a ledger, or no XDR that passes the checks | nothing: a refund could pay twice | `review` |
+| failed | in a ledger | `settle(paid = false)` from the float: Gaian keeps the USDC (Day-1 1c) | `refunded` |
+| closed | in a ledger (not failed), or no XDR that passes the checks | nothing: a refund could pay twice | `review` |
 | open or other | any | nothing | `pending` |
 
-`AlreadySettled` counts as success and the status is read again. A spend already `Paid` or `Refunded` is reported as such; `settleTxHash` comes from the settle call or from `settleTxHash(spendId)`. `review` is the one value added to `PayStatusResponse.outcome`: the web shows "needs review", and a person decides with Gaian. `review` is not a guarantee against every double payout: see "RPC retention" below.
+`AlreadySettled` counts as success and the status is read again. A spend already `Paid` or `Refunded` is reported as such; `settleTxHash` comes from the settle call or from `settleTxHash(spendId)`. On `review` (added to `outcome`) the web shows "needs review" and a person decides with Gaian. It does not rule out every double payout ("RPC retention").
 
 **Errors.** `{ error: { code, message } }` with the status of `errorStatus`. Gaian's `QR_INVALID`, `USER_NOT_ELIGIBLE` and `CONFLICT` keep their code; Gaian's 404 on `placeOrder` and `order` is `NOT_FOUND`; any other Gaian failure is `UPSTREAM`. Any failure the module does not know is thrown to the router, which logs it and answers a bare 500.
 
@@ -87,7 +88,7 @@ type ChainPort = {
 
 ## Limits of the design
 
-- **One order at a time.** Gaian's XDR is sourced from the settlement account and fixes its next sequence number. Two open orders carry the same number, so only one of them can land; the other fails `txBadSeq` and is refunded once Gaian closes it. The demo runs one order at a time.
+- **One order at a time.** Gaian's XDR is sourced from the settlement account and fixes its next sequence number. Two open orders carry the same number, so only one of them can land; the other fails `txBadSeq` and is refunded once Gaian closes it.
 - **`order_ref` uniqueness belongs in the contract.** `line.spend` does not refuse a repeated `order_ref` (line.md decision 17). The server pays only for the lowest `spend_id` with the order's ref (step 2), so a second spend with the same ref is never paid, settled or refunded, and its USDC stays in the settlement account. `spend` should refuse a repeated `order_ref`; the contract owner is asked.
 - **RPC retention.** "Cannot land" reads `getTransaction`, which forgets a transaction after the RPC's retention window (about a day by default). A `GET` after that window sees a payment that did land as not landed, and a closed order is then refunded although Gaian was paid. For the demo this is safe: one order at a time and the web's 2 s polling settle every spend within seconds. The later fix: one `getLedgerEntries` read of the settlement account; if its current sequence number is at or past the XDR's `seqNum`, that number is used up and the payment cannot land any more (and may have landed), so the order goes to `review` instead of a refund unless `getTransaction` shows the payment failed.
 - **No lock.** The step-1 and step-6 guards close the double payout for a send that timed out or raced the order's expiry; two sends of the same order sign the same transaction, which lands once.

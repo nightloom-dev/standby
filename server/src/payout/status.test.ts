@@ -94,7 +94,37 @@ describe("GET /api/pay/:orderId", () => {
     }
   });
 
-  it.each(CLOSED)("answers review, and never refunds, when our payment landed but Gaian says %d %s", async (status, statusLabel) => {
+  it("advances the refund when our payment landed and Gaian failed the payout (Day-1 check 1c)", async () => {
+    // Gaian keeps the USDC of a failed payout: settle(false) pays each share back from settlement.
+    for (const transaction of [GAIAN_TX, DEAD_TX]) {
+      const flow = setup({ status: 20, statusLabel: "failed" }, transaction);
+      const { body } = await flow.poll();
+      expect(payStatusResponseSchema.parse(body)).toEqual({
+        status: 20,
+        statusLabel: "failed",
+        outcome: "refunded",
+        spendId: 7,
+        paymentTxHash: Buffer.from(transaction.hash()).toString("hex"),
+        settleTxHash: SETTLE_TX,
+      });
+      expect(flow.chain.settle).toHaveBeenCalledExactlyOnceWith(7, false);
+    }
+    const parallel = setup({ status: 20, statusLabel: null });
+    parallel.chain.settle.mockResolvedValue({ ok: false, error: "AlreadySettled" });
+    parallel.chain.spendStatus.mockResolvedValueOnce("Pending").mockResolvedValueOnce("Refunded");
+    parallel.chain.settleTxHash.mockResolvedValue(OTHER_TX);
+    expect((await parallel.poll()).body).toMatchObject({ statusLabel: "failed", outcome: "refunded", paymentTxHash: HASH, settleTxHash: OTHER_TX });
+  });
+
+  it("does not advance a refund when the failure's code and label disagree", async () => {
+    for (const disagreeing of [{ status: 21, statusLabel: "failed" }, { status: 20, statusLabel: "cancelled" }] as const) {
+      const flow = setup(disagreeing);
+      expect((await flow.poll()).body).toMatchObject({ outcome: "review", paymentTxHash: HASH, settleTxHash: null });
+      expect(flow.chain.settle).not.toHaveBeenCalled();
+    }
+  });
+
+  it.each(CLOSED.slice(1))("answers review, and never refunds, when our payment landed but Gaian says %d %s", async (status, statusLabel) => {
     for (const transaction of [GAIAN_TX, DEAD_TX]) {
       const flow = setup({ status, statusLabel }, transaction);
       const { body } = await flow.poll();

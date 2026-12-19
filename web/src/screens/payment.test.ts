@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createFixturePorts } from "../../fixtures/ports.ts";
 import { PortError, type Ports, SIGNATURE_LEDGERS, type Spend } from "../ports.ts";
 import { WalletError } from "../wallet/index.ts";
-import { newPayment, pay, type PayStep, POLL_LIMIT_MS } from "./payment.ts";
+import { isSigned, newPayment, pay, type PayStep, POLL_LIMIT_MS, POLL_MS } from "./payment.ts";
 
 const LEDGER_MS = 5000;
 const status = (outcome: PayStatusResponse["outcome"]): PayStatusResponse => ({
@@ -116,6 +116,53 @@ test("a closed passkey prompt signed nothing, so the same order may ask again", 
   expect(signAndSubmit).toHaveBeenCalledTimes(2);
 });
 
+test.each([
+  ["no wallet", new WalletError("NO_WALLET", "Wallet not connected")],
+  ["a 403 from /api/send", new WalletError("RELAY_REFUSED", "Relayer request failed with status 403")],
+  ["no wallet port in this build", new PortError("UNAVAILABLE", "The passkey wallet is not part of this build yet")],
+  ["LineClosed from the simulation before the passkey", new PortError("LineClosed", "now_s >= open_until")],
+  ["StaleRate from the simulation before the passkey", new PortError("StaleRate", "A payer's price is older than 900 s")],
+])("%s sent nothing: the cause shows at once and the same order may sign again", async (_, failure) => {
+  const { ports, payOrder, signAndSubmit } = counted();
+  signAndSubmit.mockRejectedValueOnce(failure);
+  const steps: PayStep[] = [];
+  const payment = newPayment();
+  const failed = await pay(ports, request(), payment, { onStep: (step) => steps.push(step), alive: () => true }).catch((cause: unknown) => cause);
+  expect(failed).toBeInstanceOf(PortError);
+  expect(failed).toMatchObject({ code: failure.code, message: failure.message });
+  expect(steps).not.toContain("watch");
+  expect(isSigned(payment)).toBe(false);
+  const done = await pay(ports, request(), payment, live);
+  expect(payOrder).toHaveBeenCalledTimes(1);
+  expect(signAndSubmit).toHaveBeenCalledTimes(2);
+  expect(done.spend.txHash).toBe("spend-order-1");
+});
+
+test.each([
+  new WalletError("UPSTREAM", "Relayer request timed out"),
+  new WalletError("FAILED", "Transaction confirmation timed out"),
+  new PortError("NETWORK", "offline"),
+  new PortError("BAD_RESPONSE", "no hash"),
+  new Error("anything else"),
+])("a sign failure that may have landed ($message) is watched for, and the order stays signed", async (failure) => {
+  const { ports, signAndSubmit } = counted();
+  signAndSubmit.mockRejectedValueOnce(failure);
+  let open = true;
+  const steps: PayStep[] = [];
+  const payment = newPayment();
+  const left = expect(pay(ports, request(), payment, { onStep: (step) => steps.push(step), alive: () => open })).rejects.toMatchObject({
+    code: "CANCELLED",
+  });
+  await vi.advanceTimersByTimeAsync(LEDGER_MS);
+  expect(steps).toEqual(["order", "sign", "watch"]);
+  // Mom leaves: the watch stops, and the order is still one that is never signed again.
+  open = false;
+  await vi.advanceTimersByTimeAsync(POLL_MS);
+  await left;
+  expect(isSigned(payment)).toBe(true);
+  expect(signAndSubmit).toHaveBeenCalledTimes(1);
+});
+
 test("while Gaian's verify says 0, the send is repeated before the poll starts", async () => {
   const { ports, paySend, payStatus } = counted();
   paySend
@@ -138,6 +185,25 @@ test("a verify that stays 0 gets exactly three sends, then the poll decides", as
   expect(paySend).toHaveBeenCalledTimes(3);
   expect(payStatus).toHaveBeenCalledTimes(1);
   expect(payment.paymentTxHash).toBe("pay-tx");
+  expect(result.pay?.outcome).toBe("paid");
+});
+
+test("a repeat send that fails after our payment went out keeps the payment and lets the poll decide", async () => {
+  const { ports, paySend, payStatus } = counted();
+  paySend
+    .mockResolvedValueOnce({ paymentTxHash: "pay-tx", verify: { status: 0 } })
+    .mockRejectedValueOnce(new PortError("XDR_MISMATCH", "Gaian changed the payment fields"));
+  const payment = newPayment();
+  const heard: string[] = [];
+  const done = pay(ports, request(), payment, { onStep: (step) => heard.push(`${step}:${payment.paymentTxHash}`), alive: () => true });
+  await vi.advanceTimersByTimeAsync(10_000);
+  // No error reaches the screen, so none of the "nothing reached the merchant" texts can show.
+  const result = await done;
+  expect(payment.paymentTxHash).toBe("pay-tx");
+  // The column beside hears of the payment before the repeat, not only once the poll starts.
+  expect(heard).toContain("send:pay-tx");
+  expect(paySend).toHaveBeenCalledTimes(2);
+  expect(payStatus).toHaveBeenCalledTimes(1);
   expect(result.pay?.outcome).toBe("paid");
 });
 

@@ -67,12 +67,15 @@ export async function payStatus(flow: Flow, orderId: string): Promise<PayStatusR
   let settleTxHash: string | null = null;
 
   if (spend === "Pending") {
-    // Gaian closed the order and money left the settlement account, or we can no longer tell
-    // whether it did: a refund could pay twice. A person decides.
-    if (state === "closed" && (paymentTxHash || !payment)) return { ...answer, outcome: "review", spendId, settleTxHash: null };
+    // Gaian failed the payout after our payment landed and keeps the USDC (Day-1 check 1c), so
+    // the refund is advanced: settle(false) pays each share back from the settlement account.
+    const payoutFailed = paymentTxHash !== null && order.status === 20 && orderLabel(order) === "failed";
+    // Gaian cancelled or expired the order after money left the settlement account, or we can no
+    // longer tell whether it did: a refund could pay twice. A person decides.
+    if (state === "closed" && (paymentTxHash || !payment) && !payoutFailed) return { ...answer, outcome: "review", spendId, settleTxHash: null };
     // 2–4. Paid once our payment landed and Gaian completed; refunded once Gaian closed the order
-    // and our payment cannot land any more. Anything else waits.
-    const paid = state === "completed" && paymentTxHash ? true : state === "closed" && cannotLand ? false : null;
+    // and our payment cannot land any more, or the payout failed. Anything else waits.
+    const paid = state === "completed" && paymentTxHash ? true : state === "closed" && (cannotLand || payoutFailed) ? false : null;
     if (paid === null) {
       if (state === "completed") console.warn(`payout: Gaian completed order ${orderId}, but its payment is in no ledger; spend ${spendId} stays Pending`);
       return { ...answer, outcome: "pending", spendId, settleTxHash: null };
