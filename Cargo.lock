@@ -1151,7 +1151,9 @@ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 name = "line"
 version = "0.1.0"
 dependencies = [
+ "share-split",
  "soroban-sdk",
+ "zone-check",
 ]
 
 [[package]]
@@ -2255,3 +2257,6 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 [[package]]
 name = "zone-check"
 version = "0.1.0"
+dependencies = [
+ "soroban-sdk",
+]
