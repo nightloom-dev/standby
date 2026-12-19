@@ -36,12 +36,12 @@ Every failure of a route, except `/api/rpc` (§5), is `{ "error": { "code": stri
 | 404 | `NOT_FOUND` | Unknown route, quote or order. |
 | 405 | `METHOD_NOT_ALLOWED` | A known route called with another HTTP method. |
 | 409 | a `line` error name, unchanged: `NotFound`, `LineClosed`, `OverLimit`, `InsufficientLine`, `StaleRate`, `UnknownCurrency` | A simulation of `line.preview` returned that contract error (line.md §6). |
-| 409 | `CONFLICT` | Gaian answered `CONFLICT`. |
+| 409 | `CONFLICT` | Gaian answered `CONFLICT`; or `/api/pay/send` found the order not open (§7 step 5.4), so nothing is signed. |
 | 422 | `QR_INVALID`, `USER_NOT_ELIGIBLE` | Gaian answered with that code. |
 | 409 | `SPEND_MISMATCH` | `/api/pay/send`: the spend does not match the order (§7 step 5). |
-| 409 | `XDR_MISMATCH` | `/api/pay/send`: Gaian's XDR fails an INV-9 check. Nothing is signed. |
+| 409 | `XDR_MISMATCH` | `/api/pay/send`: Gaian's XDR fails an INV-9 check (§7 step 5.3) or its `maxTime` has passed. Nothing is signed. |
 | 502 | `UPSTREAM` | Gaian (any other code), Stellar RPC, Channels, USGS or EMSC failed or timed out. |
-| 500 | `INTERNAL` | Anything else. |
+| 500 | `INTERNAL` | Anything else. On `/api/rate` and `/api/pay/*` also: the Gaian keys or `GAIAN_USER_ID` are unset; `deployments/testnet.json` names no `line`, `usdcSac` or `settlement`, or the chain bindings are not wired ("not deployed"); `SETTLEMENT_SECRET` is unset or is not the key of `settlement`. |
 
 Contract error names keep their PascalCase (`NotFound`); the server's own codes are upper case (`NOT_FOUND`).
 
@@ -112,7 +112,7 @@ type PaySendResponse = { paymentTxHash: string; verify: { status: number } };
 
 type PayStatusResponse = {
   status: number; statusLabel: string;
-  outcome: "pending" | "paid" | "refunded";
+  outcome: "pending" | "paid" | "refunded" | "review";
   spendId: number | null; paymentTxHash: string | null; settleTxHash: string | null;
 };
 ```
@@ -128,7 +128,7 @@ Field notes:
 - **`PayQuoteResponse`**: `quoteId`, `exchangeRate`, `protocolFeeUsd`, `minimumFeeUsd` and `settlementAmount` are Gaian's quote fields. `expiresAtMs` is the end of the quote's 120 s life. `beneficiaryName` is from Gaian `parseQr`. `amountStroops = settlementAmount × 10^7`, exact. `shares` is the result of simulating `line.preview(lineId, amountStroops)`.
 - **`PayOrderRequest.simulate`**: `"fail"` makes the server send Gaian's sandbox header `x-sandbox-outcome: fail` for this order (AC-10).
 - **`PaySendResponse.verify.status`** is Gaian's `verify` status; `1` means accepted (AC-08).
-- **`PayStatusResponse`**: `status` and `statusLabel` are Gaian's order status (`10`, `completed`). `outcome` mirrors the spend on-chain: `Pending` → `pending`, `Paid` → `paid`, `Refunded` → `refunded`; it is `pending` and `spendId` is `null` while no spend exists for the order. `paymentTxHash` is the settlement account's payment to Gaian. `settleTxHash` is the `line.settle` transaction.
+- **`PayStatusResponse`**: `status` and `statusLabel` are Gaian's order status (`10`, `completed`). `outcome` mirrors the spend on-chain: `Pending` → `pending`, `Paid` → `paid`, `Refunded` → `refunded`; it is `pending` and `spendId` is `null` while no spend exists for the order. `review`: the spend is `Pending`, Gaian closed the order (failed, cancelled, expired), and our payment is in a ledger or Gaian's XDR no longer passes the checks; the server does not refund it and the web shows "needs review". `paymentTxHash` is the settlement account's payment to Gaian. `settleTxHash` is the `line.settle` transaction.
 
 ## 5. `/api/rpc`: method allow-list
 
@@ -170,26 +170,28 @@ The only way a browser transaction reaches the chain. The body is the body the `
 
 Step 5, in this order. The server signs only after every check passes (INV-9).
 
-1. Fetch the Gaian order `orderId`. Unknown → `NOT_FOUND`.
+1. Fetch the Gaian order `orderId`. Unknown → `NOT_FOUND`. If its XDR passes the checks of 3 and `getTransaction(hash)` is `SUCCESS`, an earlier request paid: go to 5, signing nothing.
 2. Spend checks, any failure → `SPEND_MISMATCH`:
    - `getTransaction(spendTxHash)` is `SUCCESS`;
    - it holds a `spent` event from the `line` contract with `order_ref = orderId`;
    - the sum of `shares[].amount` equals the order's `settlementAmount × 10^7`;
    - its USDC `transfer` events into the settlement account add up to the same amount;
+   - the lowest `spend_id` whose `spent` event carries this `order_ref` (the one step 6 settles) is this spend;
    - `line.spend_of(spend_id).status` is `Pending`.
-3. XDR checks on Gaian's `encodedTransaction`, any failure → `XDR_MISMATCH`: source = settlement account; one payment; destination = order `depositAddress`; asset = order `tokenAddress`; amount = order `settlementAmount`; memo = `MEMO_TEXT` equal to order `memo`.
-4. Sign the XDR unchanged with `SETTLEMENT_SECRET` and submit it to `STELLAR_RPC_URL` directly (not through `/api/rpc`).
+3. XDR checks on Gaian's `encodedTransaction`, any failure → `XDR_MISMATCH`: the order's payment fields are present; canonical base64; a plain v1 envelope (no fee bump), not yet signed; source = settlement account, not muxed; fee ≤ 0.1 XLM; plain time bounds only (no ledger bounds, sequence conditions or extra signers), `minTime` ≤ now + 60 s, `maxTime` set and ≤ now + 1 h; no Soroban data; memo = `MEMO_TEXT` equal to order `memo`; exactly one operation, a `payment`, with no other source; destination = order `depositAddress`; asset = the deployment's `usdcSac`, which order `tokenAddress` must name (as the SAC id, `USDC:<issuer>` or the issuer); amount = order `settlementAmount`, in stroops. The hash is the testnet hash.
+4. The payment `FAILED` on-chain → `UPSTREAM`. The order must be open, code `0` or `1` with label `pending` or `awaiting_deposit` (an allow-list), else `CONFLICT`. `maxTime` passed → `XDR_MISMATCH`. Then sign the XDR unchanged with `SETTLEMENT_SECRET` and submit it to `STELLAR_RPC_URL` directly (not through `/api/rpc`).
 5. Call Gaian `verify` with the payment hash.
 
-A repeat of step 5 is safe: the payment is Gaian's XDR, so its hash is fixed and it can land only once.
+A repeat of step 5 is safe: the payment is Gaian's XDR, so its hash is fixed and it can land only once; a repeat after settle answers the landed hash (step 5.1).
 
-Step 6:
+Step 6. Gaian's state counts only when code and label agree: completed (`10`, `completed`), closed (`20`, `21`, `22` with `failed`, `cancelled`, `expired`). Our payment *cannot land* when Gaian's XDR passes the checks of step 5.3, `getTransaction` does not find it, and now > its `maxTime` + 60 s. An order with no passing XDR proves nothing (`/api/pay/order` checked it, and a passing XDR keeps passing): Gaian dropped or changed the fields.
 
-1. Find the spend: the `spent` event whose `order_ref = orderId` (line.md §7), then `line.spend_of`.
-2. Spend `Pending` and Gaian label `completed` → `line.settle(spend_id, true)`.
-3. Spend `Pending` and Gaian label `failed` or `expired` → `line.settle(spend_id, false)`: each payer gets their share back in one transaction (AC-10). A spend whose payment never landed is refunded the same way, once Gaian reports a terminal label.
-4. Any other label → nothing; `outcome` stays `pending`.
-5. `AlreadySettled` from a parallel poll counts as success; the server reads the status again.
+1. Find the spend: the lowest `spend_id` whose `spent` event has `order_ref = orderId` (line.md §7), then `line.spend_of`.
+2. Spend `Pending`, order completed, our payment in a ledger → `line.settle(spend_id, true)`. Completed without our payment in a ledger → nothing, logged.
+3. Spend `Pending`, order closed, our payment cannot land → `line.settle(spend_id, false)`: each payer gets their share back in one transaction (AC-10). Closed while our payment can still land → nothing yet.
+4. Spend `Pending`, order closed, our payment in a ledger or no XDR that passes the checks → nothing: `outcome` is `review`, a person decides.
+5. Any other state → nothing; `outcome` stays `pending`.
+6. `AlreadySettled` from a parallel poll counts as success; the server reads the status again.
 
 Chain calls that have no route: the web reads and simulates through `/api/rpc` (`line`, `spend_of`, `ledger`, `zone_inputs`, `preview`, registry `get` and `readings`, Reflector `lastprice`, `usdc.allowance`, `usdc.balance`, `getEvents`). The server signs `attest` with the watcher keys and `settle` with the settlement key.
 
@@ -207,7 +209,7 @@ Chain calls that have no route: the web reads and simulates through `/api/rpc` (
 10. `order_ref` is the Gaian order id. `PayOrderResponse` returns `amountStroops` so the web does no decimal math.
 11. `PayStatusResponse` adds `spendId` and `paymentTxHash` to the ARCHITECTURE fields.
 12. The server is stateless. It finds a spend by reading `spent` events and matching `order_ref`.
-13. Terminal Gaian labels: `completed` → paid; `failed`, `expired` → refund. Only the number `10` is verified, so the server decides by label.
+13. Terminal Gaian states: completed → paid once our payment landed; failed, cancelled, expired → refund once our payment cannot land, `review` if it landed or its XDR is gone. Only the number `10` is verified, so code and label must agree (step 6).
 14. The web polls every 2 s.
 15. `/api/demo/family` is reserved and answers 404.
 16. zod schema names: type name in camelCase plus `Schema`.

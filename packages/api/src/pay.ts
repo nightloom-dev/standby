@@ -82,7 +82,8 @@ export const payStatusResponseSchema = z.object({
   status: z.number().int(),
   statusLabel: z.string(),
   // The spend on-chain; "pending" with a null `spendId` while no spend exists for the order.
-  outcome: z.enum(["pending", "paid", "refunded"]),
+  // "review": our payment is in a ledger but Gaian closed the order; nothing is refunded automatically.
+  outcome: z.enum(["pending", "paid", "refunded", "review"]),
   spendId: idSchema.nullable(),
   paymentTxHash: txHashSchema.nullable(),
   settleTxHash: txHashSchema.nullable(),

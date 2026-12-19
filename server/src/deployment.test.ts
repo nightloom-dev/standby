@@ -23,22 +23,26 @@ describe("readDeployment", () => {
     const deployment = {
       line: "line-id",
       quakeRegistry: "registry-id",
-      smartAccount: { accountWasmHash: "wasm-hash", webauthnVerifier: "verifier-id", line: "decoy" },
+      usdcSac: "usdc-sac-id",
+      settlement: "settlement-id",
+      smartAccount: { accountWasmHash: "wasm-hash", webauthnVerifier: "verifier-id", line: "decoy", settlement: "decoy" },
       // The same names one level off: none of them may be read.
       accountWasmHash: "decoy",
       webauthnVerifier: "decoy",
-      contracts: { line: "decoy", quakeRegistry: "decoy" },
+      contracts: { line: "decoy", quakeRegistry: "decoy", usdcSac: "decoy" },
     };
     expect(await readDeployment(await file(deployment))).toEqual({
       line: "line-id",
       quakeRegistry: "registry-id",
       accountWasmHash: "wasm-hash",
       webauthnVerifier: "verifier-id",
+      usdcSac: "usdc-sac-id",
+      settlement: "settlement-id",
     });
   });
 
   it("gives null for a missing id, a non-string id and a missing file", async () => {
-    const nulls = { line: null, quakeRegistry: null, accountWasmHash: null, webauthnVerifier: null };
+    const nulls = { line: null, quakeRegistry: null, accountWasmHash: null, webauthnVerifier: null, usdcSac: null, settlement: null };
     expect(await readDeployment(await file({ line: 7, smartAccount: { accountWasmHash: null } }))).toEqual(nulls);
     expect(await readDeployment(pathToFileURL(join(dir, "absent.json")))).toEqual(nulls);
   });

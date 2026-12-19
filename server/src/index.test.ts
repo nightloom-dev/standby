@@ -2,6 +2,7 @@ import { Address, StrKey, hash, xdr } from "@stellar/stellar-sdk";
 import { describe, expect, it, vi } from "vitest";
 import { feedResponseSchema, healthSchema, tickResponseSchema } from "../../packages/api/src/index.ts";
 import { allowedOriginFrom, createHandler, type Deps } from "./index.ts";
+import { chainNotDeployed, createPaymentRpc, createSettlementSigner } from "./payout/index.ts";
 
 const ORIGIN = "https://standby.example";
 const TOKEN = "tick-token-of-the-tests";
@@ -44,6 +45,15 @@ function setup(deps: Partial<Deps> = {}) {
     now: () => NOW,
     quakeChain: null,
     relay: { allowList: async () => ({ line: LINE, accountWasmHash: null, webauthnVerifier: null }), apiKey: "test-key", fetch: channels },
+    // The pay routes as they are wired before the first deploy; their tests are in payout/routes.test.ts.
+    payout: {
+      gaian: null,
+      gaianUserId: undefined,
+      chain: chainNotDeployed,
+      deployment: async () => ({ line: null, usdcSac: null, settlement: null }),
+      payments: createPaymentRpc(rpc),
+      sign: createSettlementSigner(undefined),
+    },
     ...deps,
     rpc,
     fetch,
