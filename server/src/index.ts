@@ -129,10 +129,19 @@ export function createHandler(deps: Deps): (request: Request) => Promise<Respons
   };
 }
 
+/**
+ * ALLOWED_ORIGIN, else on Vercel the project's production domain (the system variable
+ * VERCEL_PROJECT_PRODUCTION_URL holds the host name only). Neither set: undefined, every POST is refused.
+ */
+export function allowedOriginFrom(env: Record<string, string | undefined>): string | undefined {
+  if (env.ALLOWED_ORIGIN) return env.ALLOWED_ORIGIN;
+  return env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${env.VERCEL_PROJECT_PRODUCTION_URL}` : undefined;
+}
+
 export const handle: (request: Request) => Promise<Response> = createHandler({
   rpc: createRpcSend(process.env.STELLAR_RPC_URL || DEFAULT_RPC_URL),
-  // Unset in production means every POST is refused; the dev runner sets the Vite origin.
-  allowedOrigin: process.env.ALLOWED_ORIGIN || undefined,
+  // The dev runner sets ALLOWED_ORIGIN to the Vite origin.
+  allowedOrigin: allowedOriginFrom(process.env),
   tickToken: process.env.TICK_TOKEN || undefined,
   contractIds: async () => {
     const { line, quakeRegistry } = await readDeployment();
