@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+"""Land one task: checks → push → PR → CI → squash merge → bd close → cleanup. One landing at a time per repo.
+
+  scripts/land <id> [--branch B] [--dry-run] [--trust-ci] [--no-review "<reason>"] [--queue]
+
+Refuses unless:
+- the reviewer approved this change: bd metadata review=approved and review_sha = HEAD of the branch, or the same
+  patch (`git patch-id`) after a rebase or merge of main — then the approve moves to HEAD by itself;
+  lead/* and human/* branches need review only past 20 lines of code (--no-review "<reason>" goes to bd and the PR);
+- a change of contracts (docs/architecture/contracts/ + [process] contracts) has peer_approve=<sha> from the
+  neighbour's lead (projects with two machines in OWNERS; human/* branches are exempt);
+- verify is green on HEAD: the CI run on this SHA (verify = "ci"; --trust-ci forces it) or the local evidence
+  <git-common-dir>/longhaul/verify/<sha> (verify = "local");
+- gitleaks (if installed) finds no secrets in the branch commits — checked before the push.
+CI is awaited with `gh run watch`. --queue: run in the background (log in .longhaul/tmp/land-<id>.log); the
+result comes to the lead as a wake event.
+"""
+import fcntl
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from lhlib import (ROOT, bd_json, bd_run, ci_state, common_dir, contract_paths, find_branch, git, load_profile,  # noqa: E402
+                   meta_of, notify_lead, owners, run, same_change, under, verify_mode)
+
+LEAD_CODE_MAX = 20  # lines of code a lead/human branch lands without review
+NOT_CODE = re.compile(r"(^|/)(docs|e2e)/|\.md$")
+TASK = {}
+
+
+def die(msg):
+    print(f"land: {msg}", file=sys.stderr)
+    if os.environ.get("LONGHAUL_LAND_QUEUED"):
+        notify_lead(f"land {TASK.get('id', '?')} не посадил: {msg}", "land")
+    sys.exit(1)
+
+
+def checks_state(pr):
+    """'pass' | 'fail: …' | 'pending' | 'none' — checks of the PR (some workflows run on pull_request only)."""
+    rc, out = run(["gh", "pr", "checks", str(pr), "--json", "name,bucket"], timeout=60)
+    if rc != 0 and "no checks" in out.lower():
+        return "none"
+    try:
+        items = json.loads(out[out.find("["):])
+    except ValueError:
+        return "pending"
+    buckets = {i["name"]: i.get("bucket") for i in items}
+    failed = [n for n, b in buckets.items() if b in ("fail", "cancel")]
+    if failed:
+        return "fail: " + ", ".join(failed)
+    return "pending" if any(b == "pending" for b in buckets.values()) else "pass"
+
+
+def code_lines(base, head):
+    """Lines of code (not docs/, e2e/, *.md) a branch changes."""
+    n = 0
+    for line in git("diff", "--numstat", f"{base}..{head}").splitlines():
+        a, d, path = (line.split("\t") + ["", "", ""])[:3]
+        if a != "-" and not NOT_CODE.search(path):
+            n += int(a) + int(d)
+    return n
+
+
+def queue(argv):
+    log = ROOT / ".longhaul" / "tmp" / f"land-{argv[0]}.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    args = [a for a in argv if a != "--queue"]
+    subprocess.Popen([sys.executable, str(Path(__file__).resolve()), *args], cwd=ROOT, start_new_session=True,
+                     stdin=subprocess.DEVNULL, stdout=log.open("w"), stderr=subprocess.STDOUT,
+                     env=dict(os.environ, LONGHAUL_LAND_QUEUED="1"))
+    print(f"land {argv[0]}: в очереди (лог {log.relative_to(ROOT)}); итог придёт событием wake")
+    return 0
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__)
+        return 0
+    if "--queue" in argv:
+        return queue(argv)
+    task_id, dry = argv[0], "--dry-run" in argv
+    TASK["id"] = task_id
+    no_review = argv[argv.index("--no-review") + 1] if "--no-review" in argv else ""
+    p = load_profile()
+    mode = "ci" if "--trust-ci" in argv else verify_mode(p)
+    data, err = bd_json(p, "show", task_id)
+    if err or not data:
+        die(f"задача {task_id}: {err}")
+    t = data[0] if isinstance(data, list) else data
+    meta = meta_of(t)
+    branch = argv[argv.index("--branch") + 1] if "--branch" in argv else find_branch(task_id, meta)
+    if not branch:
+        die(f"не нашёл ветку задачи (нет */{task_id} или их несколько); укажи --branch")
+    head = git("rev-parse", branch)
+    if not head:
+        die(f"ветки {branch} нет локально")
+    run(["git", "fetch", "-q", "origin", "main"], timeout=60)
+    base = git("merge-base", head, "origin/main") or git("merge-base", head, "main")
+    changed = git("diff", "--name-only", f"{base}..{head}").splitlines()
+
+    lead = branch.startswith(("lead/", "human/"))
+    code = code_lines(base, head) if lead else 0
+    needs_review = not lead or (code > LEAD_CODE_MAX and not no_review)
+    sha = meta.get("review_sha") or ""
+    approved = meta.get("review") == "approved" and same_change(sha, head)
+    if needs_review and not approved:
+        why = f"{code} строк кода в {branch} > {LEAD_CODE_MAX}: нужно ревью или --no-review \"<причина>\". " if lead else ""
+        die(f"{why}ревью не на этот коммит: review={meta.get('review')}, review_sha={sha[:10] or '—'}, HEAD {head[:10]}, "
+            "и патч не тот же. Нужен VERDICT: approve на текущий HEAD (scripts/hydrate review).")
+    moved = approved and not head.startswith(sha)
+    contracts = [f for f in changed if under(f, contract_paths())]
+    machines = {m for m, _ in owners().values()}
+    if contracts and len(machines) > 1 and not branch.startswith("human/") and \
+            not same_change(meta.get("peer_approve") or "", head):
+        die(f"ветка меняет контракты ({', '.join(contracts[:3])}): нужен approve лида соседа на этот коммит — "
+            f"он ставит `scripts/bd update {task_id} --set-metadata peer_approve=<sha>` после своего просмотра")
+
+    if mode == "local":
+        if not (common_dir() / "longhaul" / "verify" / head).is_file():
+            die(f"нет зелёного scripts/verify на {head[:10]} (полный прогон, чистое дерево; verify = local). "
+                "Прогони в worktree ветки.")
+    title = f"{task_id}: {t.get('title', '')}"[:120]
+    print(f"land {task_id}: ветка {branch} @ {head[:10]}; ревью "
+          + ("не нужно" if not needs_review else "ok" + (f" (перенесено с {sha[:10]}: тот же патч)" if moved else ""))
+          + (f"; без ревью: {no_review}" if lead and no_review and code > LEAD_CODE_MAX else "")
+          + f"; verify: {'CI на этом SHA' if mode == 'ci' else 'локальный след'}")
+    if dry:
+        print("(dry-run) дальше: gitleaks, push, PR, ждать CI, squash, bd close, уборка")
+        return 0
+    if shutil.which("gitleaks"):
+        rc, out = run(["gitleaks", "git", "--no-banner", "--redact", f"--log-opts={base}..{head}", "."], timeout=300)
+        if rc != 0:
+            die("gitleaks нашёл секрет в коммитах ветки — не пушу:\n" + "\n".join(out.strip().splitlines()[-15:]))
+    else:
+        print("  ⚠ gitleaks не установлен: секреты проверит только CI, уже после push")
+
+    (common_dir() / "longhaul").mkdir(parents=True, exist_ok=True)
+    lock = open(common_dir() / "longhaul" / "land.lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print("land: другой land идёт — жду своей очереди…", flush=True)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+    if moved:
+        bd_run(p, ["update", task_id, "--set-metadata", f"review_sha={head}"], tries=1)
+        bd_run(p, ["comment", task_id, f"land: approve {sha[:10]} перенесён на {head[:10]} — тот же патч (patch-id)"], tries=1)
+    if lead and no_review and code > LEAD_CODE_MAX:
+        bd_run(p, ["comment", task_id, f"land: без ревью ({code} строк кода): {no_review}"], tries=1)
+
+    rc, out = run(["git", "push", "-q", "-u", "origin", f"{branch}:{branch}"], timeout=180)
+    if rc != 0:
+        die(f"git push: {out.strip()[-300:]}")
+    rc, out = run(["gh", "pr", "list", "--head", branch, "--state", "open", "--json", "number,url"], timeout=60)
+    prs = json.loads(out) if rc == 0 and out.strip().startswith("[") else []
+    if prs:
+        num, url = prs[0]["number"], prs[0]["url"]
+    else:
+        body = f"bd: {task_id}\n\n" + (f"Без ревью: {no_review}\n\n" if no_review else "") + (t.get("description") or "")[:1500]
+        rc, out = run(["gh", "pr", "create", "--base", "main", "--head", branch, "--title", title, "--body", body],
+                      timeout=120)
+        m = re.search(r"https://\S+/pull/(\d+)", out)  # not the last line: gh may print hints after the URL
+        if rc != 0 or not m:
+            die(f"gh pr create: {out.strip()[-300:]}")
+        num, url = int(m.group(1)), m.group(0)
+    bd_run(p, ["update", task_id, "--set-metadata", f"pr={url}"], tries=1)
+    bd_run(p, ["update", task_id, "--status", "merging"], tries=1)  # custom status; absent in old databases
+    print(f"PR #{num}: {url} — жду CI", flush=True)
+
+    state, detail = ci_state(head, wait=3600)
+    if mode == "local" and state in ("none", "not-started"):
+        print(f"  CI: {state} — verify = local, сажаю по локальному следу")
+        state = "local"
+    if state == "pass":
+        state = checks_state(num)
+        if state == "pending":
+            run(["gh", "pr", "checks", str(num), "--watch", "--interval", "20"], timeout=3600)
+            state = checks_state(num)
+        state = "pass" if state == "none" else state
+    if state not in ("pass", "local"):
+        if state.startswith("fail"):  # the code must change: the approve goes with it (sync will not restore it)
+            bd_run(p, ["update", task_id, "--status", "in_progress", "--set-metadata", "review=ci-red"], tries=1)
+        else:  # not started / still running: nothing wrong with the change
+            bd_run(p, ["update", task_id, "--status", "approved"], tries=1)
+        die(f"CI: {state} {detail} — PR #{num} не смержен")
+    rc, out = run(["gh", "pr", "view", str(num), "--json", "mergeable"], timeout=60)
+    if '"CONFLICTING"' in out:
+        bd_run(p, ["update", task_id, "--status", "approved"], tries=1)
+        die(f"PR #{num} конфликтует с main: rebase ветки на origin/main (воркер); тот же патч сохранит approve")
+    rc, out = run(["gh", "pr", "merge", str(num), "--squash", "--match-head-commit", head], timeout=180)
+    if rc != 0:
+        die(f"gh pr merge: {out.strip()[-300:]}")
+    rc, out = bd_run(p, ["close", task_id, "--reason", f"PR #{num} смержен: {t.get('title', '')[:200]}"])
+    done = f"✓ PR #{num} смержен; bd {task_id}: {'закрыта' if rc == 0 else 'не закрылась — ' + out.strip()[-120:]}"
+    print(done)
+    if os.environ.get("LONGHAUL_LAND_QUEUED"):
+        notify_lead(f"land {task_id}: {done}", "land")
+
+    run(["git", "fetch", "-q", "--prune", "origin"], timeout=120)
+    for block in git("worktree", "list", "--porcelain").split("\n\n"):
+        if f"branch refs/heads/{branch}" in block:
+            path = block.splitlines()[0][len("worktree "):]
+            if git("-C", path, "status", "--porcelain"):
+                print(f"  worktree {path} оставлена: есть незакоммиченное")
+            else:
+                run(["git", "worktree", "remove", "--force", path])
+                print(f"  убрана worktree {path}")
+    run(["git", "branch", "-D", branch])
+    run(["git", "push", "-q", "origin", "--delete", branch], timeout=60)
+    lock.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,9 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "server",
+  "dolt_server_host": "longhaul-vps",
+  "dolt_server_port": 3306,
+  "dolt_database": "standby",
+  "project_id": "eabc5a8f-34c8-4df0-83d9-424a71c74712"
+}
