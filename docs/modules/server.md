@@ -16,7 +16,7 @@
 
 Other errors are `{ error: { code, message } }` with `404 NOT_FOUND`, `405 METHOD_NOT_ALLOWED`, `403 FORBIDDEN_ORIGIN`, `401 UNAUTHORIZED` or `500 INTERNAL`. A route that throws the `UpstreamError` of `src/watch/` is answered with `502 UPSTREAM` and the error's message.
 
-**Origin check.** Every `POST` except the tick must carry `Origin` equal to `ALLOWED_ORIGIN`, checked before the body is read. With `ALLOWED_ORIGIN` unset every such `POST` is refused; the dev runner sets it to the Vite origin `http://localhost:5173`.
+**Origin check.** Every `POST` except the tick must carry `Origin` equal to `ALLOWED_ORIGIN`, checked before the body is read. Unset on Vercel, the origin is the production domain from `VERCEL_PROJECT_PRODUCTION_URL`; with neither set every such `POST` is refused. The dev runner sets it to the Vite origin `http://localhost:5173`.
 
 **Bearer check.** `POST /api/watch/tick` must carry `Authorization: Bearer <TICK_TOKEN>`, exactly; otherwise `401 UNAUTHORIZED`. The comparison is constant-time (`timingSafeEqual` over SHA-256 digests). The route has no Origin check: a scheduler calls it, not a browser. While `TICK_TOKEN` is unset or empty the route refuses every call.
 

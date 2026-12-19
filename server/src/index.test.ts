@@ -1,7 +1,7 @@
 import { Address, StrKey, hash, xdr } from "@stellar/stellar-sdk";
 import { describe, expect, it, vi } from "vitest";
 import { feedResponseSchema, healthSchema, tickResponseSchema } from "../../packages/api/src/index.ts";
-import { createHandler, type Deps } from "./index.ts";
+import { allowedOriginFrom, createHandler, type Deps } from "./index.ts";
 
 const ORIGIN = "https://standby.example";
 const TOKEN = "tick-token-of-the-tests";
@@ -257,5 +257,15 @@ describe("router", () => {
     expect(response.status).toBe(500);
     expect(await response.json()).toEqual({ error: { code: "INTERNAL", message: "Internal error" } });
     quiet.mockRestore();
+  });
+});
+
+describe("allowedOriginFrom", () => {
+  it("takes ALLOWED_ORIGIN first, else the Vercel production domain, else nothing", () => {
+    const vercel = { VERCEL_PROJECT_PRODUCTION_URL: "standby.example.app" };
+    expect(allowedOriginFrom({ ALLOWED_ORIGIN: ORIGIN, ...vercel })).toBe(ORIGIN);
+    expect(allowedOriginFrom(vercel)).toBe("https://standby.example.app");
+    expect(allowedOriginFrom({ ALLOWED_ORIGIN: "", VERCEL_PROJECT_PRODUCTION_URL: "" })).toBeUndefined();
+    expect(allowedOriginFrom({})).toBeUndefined();
   });
 });
