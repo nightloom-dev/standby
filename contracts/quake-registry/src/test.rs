@@ -1,6 +1,10 @@
 extern crate std;
 use super::*;
-use soroban_sdk::{symbol_short, testutils::Address as _, Env};
+use soroban_sdk::{
+    symbol_short,
+    testutils::{Address as _, Events as _},
+    Env, Event as _,
+};
 
 struct T {
     env: Env,
@@ -148,4 +152,48 @@ fn lat_out_of_range_traps() {
 #[should_panic]
 fn zero_threshold_traps() {
     setup(0);
+}
+
+#[test]
+fn events_attested_then_confirmed_once() {
+    let t = setup(2);
+    let id = &t.c.address;
+    let attested = |feed, src| Attested {
+        quake_id: qid(&t, "q1"),
+        feed,
+        source_id: String::from_str(&t.env, src),
+    };
+
+    t.c.attest(&t.usgs, &rd(&t.env, "q1", symbol_short!("usgs"), "q1"));
+    assert_eq!(
+        t.env.events().all(),
+        [attested(symbol_short!("usgs"), "q1").to_xdr(&t.env, id)]
+    );
+
+    t.c.attest(&t.emsc, &rd(&t.env, "q1", symbol_short!("emsc"), "e1"));
+    let emitted = t.env.events().all(); // events() only holds the last invocation
+    let confirmed = Confirmed {
+        quake_id: qid(&t, "q1"),
+        quake: t.c.get(&qid(&t, "q1")).unwrap(),
+    };
+    assert_eq!(
+        emitted,
+        [
+            attested(symbol_short!("emsc"), "e1").to_xdr(&t.env, id),
+            confirmed.to_xdr(&t.env, id)
+        ]
+    );
+
+    // Duplicate feed is a no-op: no event.
+    t.c.attest(&t.emsc, &rd(&t.env, "q1", symbol_short!("emsc"), "e1"));
+    assert_eq!(t.env.events().all().events().len(), 0);
+}
+
+#[test]
+#[should_panic]
+fn lon_out_of_range_traps() {
+    let t = setup(1);
+    let mut u = rd(&t.env, "q1", symbol_short!("usgs"), "q1");
+    u.lon_e6 = 180_000_001;
+    t.c.attest(&t.usgs, &u);
 }
