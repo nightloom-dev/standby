@@ -1,7 +1,10 @@
 // POST /api/send: the only way a browser transaction reaches the chain (INV-3).
-// A body is checked against the write allow-list (server-api.md §6), then sent to OpenZeppelin
-// Channels testnet, which builds the envelope and pays the fee.
-import { Address, xdr } from "@stellar/stellar-sdk";
+// A body is checked against the write allow-list (allow.ts, server-api.md §6), then sent to
+// OpenZeppelin Channels testnet, which builds the envelope and pays the fee.
+import { xdr } from "@stellar/stellar-sdk";
+import { isAllowed, isAuthAllowed, type SendAllowList } from "./allow.ts";
+
+export { SEND_FUNCTIONS, type SendAllowList } from "./allow.ts";
 
 /** The URL the Channels client posts to: its base URL plus "/". */
 export const CHANNELS_URL = "https://channels.openzeppelin.com/testnet/";
@@ -9,12 +12,6 @@ export const CHANNELS_URL = "https://channels.openzeppelin.com/testnet/";
 // Channels answers after the ledger closes (its own budget is 30 s). The wallet kit needs the
 // hash from that answer, so the wait cannot be skipped.
 const CHANNELS_TIMEOUT_MS = 30_000;
-
-/** The `line` functions a browser may call. `settle` and `attest` are signed by the server. */
-export const SEND_FUNCTIONS: ReadonlySet<string> = new Set(["create_line", "join", "set_home", "unlock", "spend"]);
-
-/** Public ids from deployments/testnet.json. A null id allows nothing of its kind. */
-export type SendAllowList = { line: string | null; accountWasmHash: string | null };
 
 export type SendParams = { func: string; auth: string[] } | { xdr: string };
 
@@ -47,6 +44,11 @@ const upstream = (message: string): SendFailure => ({ ok: false, status: 502, co
 
 const BODY_SHAPE = "Body must be { func, auth } or { xdr }, each value base64 XDR in its canonical form";
 const OFF_LIST = "This call is not on the /api/send allow-list";
+const BAD_AUTH = "An authorization entry is not one that /api/send forwards with this call";
+// The two texts for a request that got no answer. Never the error's own text: for a header value
+// with a control character undici's message quotes the value, and that value is the key.
+const NO_ANSWER_IN_TIME = `Channels did not answer within ${CHANNELS_TIMEOUT_MS / 1000} s`;
+const REQUEST_FAILED = "The request to Channels failed";
 
 /**
  * Decodes base64 XDR and accepts only its canonical encoding, so that the value checked here
@@ -58,30 +60,6 @@ function decode<T extends { toXdr(format: "base64"): string }>(input: string, pa
     return value.toXdr("base64") === input ? value : null;
   } catch {
     return null;
-  }
-}
-
-function isAllowed(func: xdr.HostFunction, allow: SendAllowList): boolean {
-  switch (func.type) {
-    case "hostFunctionTypeInvokeContract": {
-      const { contractAddress, functionName } = func.invokeContract;
-      return (
-        allow.line !== null &&
-        contractAddress.equals(Address.fromString(allow.line).toScAddress()) &&
-        SEND_FUNCTIONS.has(functionName.toString())
-      );
-    }
-    case "hostFunctionTypeCreateContract":
-    case "hostFunctionTypeCreateContractV2": {
-      const { executable } = func.value;
-      return (
-        allow.accountWasmHash !== null &&
-        executable.type === "contractExecutableWasm" &&
-        xdr.encodeBytes(executable.wasmHash.toBytes(), "hex") === allow.accountWasmHash.toLowerCase()
-      );
-    }
-    default:
-      return false;
   }
 }
 
@@ -107,9 +85,10 @@ export function checkSend(body: unknown, allow: SendAllowList): SendCheck {
     if (typeof func !== "string" || !Array.isArray(auth)) return malformed(BODY_SHAPE);
     if (!auth.every((entry): entry is string => typeof entry === "string")) return malformed(BODY_SHAPE);
     const hostFunction = decode(func, (base64) => xdr.HostFunction.fromXdr(base64, "base64"));
-    const authDecodes = auth.every((entry) => decode(entry, (base64) => xdr.SorobanAuthorizationEntry.fromXdr(base64, "base64")));
-    if (!hostFunction || !authDecodes) return malformed(BODY_SHAPE);
+    const entries = auth.flatMap((entry) => decode(entry, (base64) => xdr.SorobanAuthorizationEntry.fromXdr(base64, "base64")) ?? []);
+    if (!hostFunction || entries.length !== auth.length) return malformed(BODY_SHAPE);
     if (!isAllowed(hostFunction, allow)) return refused(OFF_LIST);
+    if (!isAuthAllowed(hostFunction, entries)) return refused(BAD_AUTH);
     return { ok: true, params: { func, auth } };
   }
 
@@ -154,7 +133,9 @@ export async function relaySend(bodyText: string, deps: RelayDeps): Promise<Send
     });
     reply = record(await response.json().catch(() => null));
   } catch (cause) {
-    return upstream(`Channels did not answer: ${cause instanceof Error ? cause.message : String(cause)}`);
+    const name = cause instanceof Error ? cause.name : typeof cause;
+    console.error("relay: the request to Channels failed", name);
+    return upstream(name === "TimeoutError" ? NO_ANSWER_IN_TIME : REQUEST_FAILED);
   }
   const data = record(reply?.data);
   if (!response.ok || reply?.success !== true || !data) {

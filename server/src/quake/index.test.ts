@@ -1,14 +1,18 @@
+// Feed JSON → Reading: encoding (quake-registry.md §3), malformed input and plausibility.
+// The agreement rule and the matching are in match.test.ts.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { agree, fromEmsc, fromUsgs, matchEmsc, type Reading } from "./index.ts";
+import { agree, fromEmsc, fromUsgs, type Reading } from "./index.ts";
 
 const fixture = (name: "usgs" | "emsc"): unknown =>
   JSON.parse(readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), "utf8"));
+// The fixtures were fetched at 09:26 UTC that day; every test reads as of then.
+const NOW = Date.UTC(2026, 11, 19, 9, 26);
 
 const usgsFeature = (properties: object = {}, coordinates: unknown[] = [125.4989, 5.5154, 207.319], id = "us7000u5u2") => ({
   type: "Feature",
   id,
-  properties: { net: "us", time: 1_797_660_182_080, mag: 4.9, ...properties },
+  properties: { type: "earthquake", net: "us", time: 1_797_660_182_080, mag: 4.9, ...properties },
   geometry: { type: "Point", coordinates },
 });
 const emscFeature = (properties: object = {}) => ({
@@ -30,8 +34,8 @@ const only = (readings: Reading[]): Reading => {
   if (!reading || readings.length !== 1) throw new Error(`expected one reading, got ${readings.length}`);
   return reading;
 };
-const oneUsgs = (...feature: Parameters<typeof usgsFeature>) => only(fromUsgs({ features: [usgsFeature(...feature)] }));
-const oneEmsc = (properties?: object) => only(fromEmsc({ features: [emscFeature(properties)] }));
+const oneUsgs = (...feature: Parameters<typeof usgsFeature>) => only(fromUsgs({ features: [usgsFeature(...feature)] }, NOW));
+const oneEmsc = (properties?: object) => only(fromEmsc({ features: [emscFeature(properties)] }, NOW));
 
 describe("encoding (quake-registry.md §3)", () => {
   it("encodes a USGS feature", () => {
@@ -81,6 +85,9 @@ describe("encoding (quake-registry.md §3)", () => {
     [4.25, 43], // 42.5 goes up
     [4.35, 44],
     [7, 70],
+    [0, 0],
+    [10, 100],
+    [-0.04, 0], // 0, not the -0 of Math.round(-0.4)
   ])("magnitude %f → %i", (magnitude, x10) => {
     expect(oneUsgs({ mag: magnitude }).mag_x10).toBe(x10);
     expect(oneEmsc({ mag: magnitude }).mag_x10).toBe(x10);
@@ -92,6 +99,7 @@ describe("encoding (quake-registry.md §3)", () => {
     [-10.0, 10_000], // absolute value: EMSC geometry carries depth as a negative height
     [35.0005, 35_001],
     [0, 0],
+    [4_294_967.295, 4_294_967_295], // u32 max, the largest the registry stores
   ])("depth %f km → %i m", (km, m) => {
     expect(oneUsgs({}, [0, 0, km]).depth_m).toBe(m);
     expect(oneEmsc({ depth: km }).depth_m).toBe(m);
@@ -137,7 +145,7 @@ describe("malformed input", () => {
       usgsFeature({}, [180.1, 5.5154, 10]),
       usgsFeature({}, [125.4989, -90.1, 10]),
     ];
-    const readings = fromUsgs({ features: [usgsFeature(), ...bad, usgsFeature({}, undefined, "us7000u79f")] });
+    const readings = fromUsgs({ features: [usgsFeature(), ...bad, usgsFeature({}, undefined, "us7000u79f")] }, NOW);
     expect(readings.map((reading) => reading.quake_id)).toEqual(["us7000u5u2", "us7000u79f"]);
   });
 
@@ -157,59 +165,57 @@ describe("malformed input", () => {
       emscFeature({ depth: null }),
       emscFeature({ mag: -1 }),
     ];
-    const readings = fromEmsc({ features: [emscFeature(), ...bad, emscFeature({ unid: "20261216_0000325" })] });
+    const readings = fromEmsc({ features: [emscFeature(), ...bad, emscFeature({ unid: "20261216_0000325" })] }, NOW);
     expect(readings.map((reading) => reading.source_id)).toEqual(["20261219_0000072", "20261216_0000325"]);
   });
 
   it("throws when the answer is not a feature collection", () => {
     for (const json of [null, "", [], {}, { features: {} }]) {
-      expect(() => fromUsgs(json)).toThrow();
-      expect(() => fromEmsc(json)).toThrow();
+      expect(() => fromUsgs(json, NOW)).toThrow();
+      expect(() => fromEmsc(json, NOW)).toThrow();
     }
   });
 });
 
-const usgs: Reading = {
-  quake_id: "us7000u5u2", feed: "usgs", source_id: "us7000u5u2", author: "us",
-  time_ms: 1_797_660_182_080, lat_e6: 5_515_400, lon_e6: 125_498_900, depth_m: 207_319, mag_x10: 49,
-};
-const emsc = (changes: Partial<Reading> = {}): Reading => ({
-  ...usgs,
-  quake_id: "",
-  feed: "emsc",
-  source_id: "20261219_0000072",
-  author: "EMSC",
-  ...changes,
+describe("plausibility", () => {
+  const usgsIds = (...features: unknown[]) => fromUsgs({ features }, NOW).map((reading) => reading.quake_id);
+  const emscIds = (...features: unknown[]) => fromEmsc({ features }, NOW).map((reading) => reading.source_id);
+  const at = (ms: number) => new Date(ms).toISOString();
+  const EARLIEST = Date.UTC(2000, 0, 1);
+  const LATEST = NOW + 5 * 60_000;
+
+  it("reads only USGS earthquakes", () => {
+    const kinds = ["quarry blast", "explosion", "ice quake", "Earthquake", "", null, undefined];
+    const others = kinds.map((type, index) => usgsFeature({ type }, undefined, `other${index}`));
+    expect(usgsIds(usgsFeature(), ...others)).toEqual(["us7000u5u2"]);
+  });
+
+  it("keeps a magnitude of 0.0 to 10.0 as encoded, each end included", () => {
+    // 10.05 encodes as 101 and -0.06 as -1; -0.05 encodes as 0 and is kept (see the magnitude rows above).
+    expect(usgsIds(usgsFeature({ mag: 10 }, undefined, "top"), usgsFeature({ mag: 10.05 }), usgsFeature({ mag: -0.06 }))).toEqual(["top"]);
+    expect(emscIds(emscFeature({ mag: 10, unid: "top" }), emscFeature({ mag: 10.05 }), emscFeature({ mag: -0.06 }))).toEqual(["top"]);
+  });
+
+  it("keeps a depth that fits the registry's u32 metres", () => {
+    expect(usgsIds(usgsFeature({}, [0, 0, 4_294_967.296]), usgsFeature({}, [0, 0, -4_294_967.296]))).toEqual([]);
+    expect(emscIds(emscFeature({ depth: 4_294_967.296 }))).toEqual([]);
+  });
+
+  it("keeps an origin time from 2000-01-01 UTC to 5 minutes past now, each end included", () => {
+    const times = [EARLIEST - 1, EARLIEST, LATEST, LATEST + 1];
+    expect(usgsIds(...times.map((time) => usgsFeature({ time }, undefined, String(time))))).toEqual([String(EARLIEST), String(LATEST)]);
+    expect(emscIds(...times.map((time) => emscFeature({ time: at(time), unid: String(time) })))).toEqual([String(EARLIEST), String(LATEST)]);
+  });
+
+  it("measures the future from the `now` it is given", () => {
+    const later = usgsFeature({ time: NOW + 60 * 60_000 });
+    expect(fromUsgs({ features: [later] }, NOW)).toEqual([]);
+    expect(fromUsgs({ features: [later] }, NOW + 55 * 60_000)).toHaveLength(1);
+  });
 });
 
-describe("agree (quake-registry.md §5)", () => {
-  it.each([
-    ["time_ms", 60_000],
-    ["lat_e6", 1_000_000],
-    ["lon_e6", 1_000_000],
-    ["mag_x10", 5],
-  ] as const)("%s: agrees at ±%i and not one unit past it", (field, limit) => {
-    for (const sign of [1, -1]) {
-      const atLimit = emsc({ [field]: usgs[field] + sign * limit });
-      const pastLimit = emsc({ [field]: usgs[field] + sign * (limit + 1) });
-      expect(agree(usgs, atLimit)).toBe(true);
-      expect(agree(atLimit, usgs)).toBe(true);
-      expect(agree(usgs, pastLimit)).toBe(false);
-      expect(agree(pastLimit, usgs)).toBe(false);
-    }
-  });
-
-  it("agrees with all four differences at their limits at once", () => {
-    const atEveryLimit = emsc({
-      time_ms: usgs.time_ms - 60_000,
-      lat_e6: usgs.lat_e6 + 1_000_000,
-      lon_e6: usgs.lon_e6 - 1_000_000,
-      mag_x10: usgs.mag_x10 + 5,
-    });
-    expect(agree(usgs, atEveryLimit)).toBe(true);
-  });
-
-  it("holds the limits in feed units: 60 s, 1.0° on each axis, 0.5 magnitude", () => {
+describe("agreement in feed units (quake-registry.md §5)", () => {
+  it("holds the limits: 60 s, 1.0° on each axis, 0.5 magnitude", () => {
     const primary = oneUsgs({ time: 1_797_660_182_080, mag: 5 }, [20, 10, 30]);
     const at = { time: "2026-12-19T06:04:02.08Z", lat: 11.0, lon: 19.0, mag: 5.5 };
     const agrees = (properties: object) => agree(primary, oneEmsc({ ...at, ...properties }));
@@ -221,59 +227,12 @@ describe("agree (quake-registry.md §5)", () => {
     expect(agrees({ mag: 5.6 })).toBe(false);
     expect(agrees({ mag: 4.4 })).toBe(false);
   });
-
-  it("does not compare depth, author or source_id", () => {
-    expect(agree(usgs, emsc({ depth_m: 0, author: "NEIC", source_id: "20261216_0000325" }))).toBe(true);
-  });
-
-  it("does not wrap longitude at the antimeridian", () => {
-    const east = emsc({ lon_e6: 179_900_000 });
-    const west = emsc({ lon_e6: -179_900_000 });
-    expect(agree(east, west)).toBe(false);
-  });
-});
-
-describe("matchEmsc", () => {
-  it("returns the agreeing reading under the USGS id and leaves the candidates as they were", () => {
-    const candidates = [emsc({ mag_x10: 60 }), emsc({ time_ms: usgs.time_ms + 4_000 })];
-    const before = structuredClone(candidates);
-    expect(matchEmsc(usgs, candidates)).toEqual({ ...candidates[1], quake_id: "us7000u5u2" });
-    expect(candidates).toEqual(before);
-  });
-
-  it("returns undefined when no candidate agrees", () => {
-    expect(matchEmsc(usgs, [])).toBeUndefined();
-    const none = [emsc({ time_ms: usgs.time_ms + 60_001 }), emsc({ lat_e6: usgs.lat_e6 - 1_000_001 })];
-    expect(matchEmsc(usgs, none)).toBeUndefined();
-  });
-
-  it("prefers the closest in time, even when another is closer in distance", () => {
-    const near = emsc({ source_id: "near", time_ms: usgs.time_ms + 5_000 });
-    const soon = emsc({ source_id: "soon", time_ms: usgs.time_ms - 2_000, lat_e6: usgs.lat_e6 + 900_000 });
-    expect(matchEmsc(usgs, [near, soon])?.source_id).toBe("soon");
-    expect(matchEmsc(usgs, [soon, near])?.source_id).toBe("soon");
-  });
-
-  it("at the same time gap prefers the closest in distance, then the earlier candidate", () => {
-    const far = emsc({ source_id: "far", time_ms: usgs.time_ms + 3_000, lat_e6: usgs.lat_e6 + 300_000 });
-    const near = emsc({ source_id: "near", time_ms: usgs.time_ms - 3_000, lon_e6: usgs.lon_e6 - 200_000 });
-    const twin = { ...near, source_id: "twin" };
-    expect(matchEmsc(usgs, [far, near, twin])?.source_id).toBe("near");
-    expect(matchEmsc(usgs, [twin, far, near])?.source_id).toBe("twin");
-  });
-
-  it("ignores a closer candidate that does not agree", () => {
-    const disagrees = emsc({ source_id: "disagrees", mag_x10: usgs.mag_x10 + 6 });
-    const agrees = emsc({ source_id: "agrees", time_ms: usgs.time_ms + 50_000 });
-    expect(matchEmsc(usgs, [disagrees, agrees])?.source_id).toBe("agrees");
-  });
 });
 
 describe("recorded feeds (fixtures)", () => {
-  const usgsReadings = fromUsgs(fixture("usgs"));
-  const emscReadings = fromEmsc(fixture("emsc"));
-
   it("parses every event of both snapshots", () => {
+    const usgsReadings = fromUsgs(fixture("usgs"), NOW);
+    const emscReadings = fromEmsc(fixture("emsc"), NOW);
     expect(usgsReadings).toHaveLength(35);
     expect(emscReadings).toHaveLength(39);
     expect(usgsReadings[0]).toEqual({
@@ -284,15 +243,5 @@ describe("recorded feeds (fixtures)", () => {
       quake_id: "", feed: "emsc", source_id: "20261219_0000072", author: "EMSC",
       time_ms: 1_797_660_182_080, lat_e6: -5_024_000, lon_e6: 130_429_000, depth_m: 10_000, mag_x10: 57,
     });
-  });
-
-  it("finds an agreeing EMSC reading for most USGS events", () => {
-    const matches = usgsReadings.flatMap((reading) => matchEmsc(reading, emscReadings) ?? []);
-    console.log(`quake fixtures: ${matches.length} of ${usgsReadings.length} USGS events have an agreeing EMSC reading`);
-    expect(matches.length / usgsReadings.length).toBeGreaterThanOrEqual(0.8);
-    for (const match of matches) {
-      const primary = usgsReadings.find((reading) => reading.quake_id === match.quake_id);
-      expect(primary && agree(primary, match)).toBe(true);
-    }
   });
 });

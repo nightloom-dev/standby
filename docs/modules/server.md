@@ -4,6 +4,10 @@
 
 **Entry.** `server/src/index.ts` exports `handle(request: Request): Promise<Response>` and `createHandler(deps)` (the same router with everything from outside injected, used by tests: the RPC call, the contract ids, `fetch` for the public feeds, the clock, the relay's key and `fetch`, the chain port `quakeChain` and the tick token). Two callers: the Vercel function `api/[...route].ts` and the dev runner `server/dev.ts` (`npm run dev -w server`, port 8787).
 
+**Deployment ids.** `readDeployment(file?)` reads `line`, `quakeRegistry`, `smartAccount.accountWasmHash` and `smartAccount.webauthnVerifier` from `deployments/testnet.json` (config.md); a missing file or a non-string value gives `null`. `file` defaults to that path; tests pass a temporary file. Health shows the first two, the relay's allow-list uses `line` and the two smart-account ids.
+
+**Time limit.** `vercel.json` gives the API function `maxDuration: 60` (seconds): `/api/send` waits up to 30 s for Channels.
+
 **Routes so far.**
 
 | Route | Answer |

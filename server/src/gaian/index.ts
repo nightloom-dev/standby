@@ -1,5 +1,5 @@
 // Gaian v2 payments API client, sandbox only (INV-1). The module's only entry; see docs/modules/gaian.md.
-import { createSend, type GaianOptions } from "./request.ts";
+import { createSend, GaianError, type GaianOptions } from "./request.ts";
 import {
   kycSchema,
   limitsSchema,
@@ -66,17 +66,27 @@ export type PlaceOrderInput = { quoteId: string; sandboxOutcome?: SandboxOutcome
 
 const STELLAR_CHAIN_ID = 148;
 
+// A user or order id goes into the path as it is, so it may hold nothing a URL reads as
+// structure: no "/", ".", "?", "#", "%" or anything that needs encoding.
+const ID = /^[A-Za-z0-9_-]{1,128}$/;
+
+/** The id, checked before anything is sent; a refused id is a non-retryable BAD_REQUEST. */
+function pathId(id: string): string {
+  if (!ID.test(id)) throw new GaianError(400, "A Gaian id must be 1 to 128 of A-Z, a-z, 0-9, _ and -; nothing was sent", "BAD_REQUEST");
+  return id;
+}
+
 export function createGaian(options: GaianOptions) {
   const send = createSend(options);
-  const user = (userId: string) => `/api/v2/users/${encodeURIComponent(userId)}`;
-  const orderPath = (orderId: string) => `/api/v2/orders/${encodeURIComponent(orderId)}`;
+  const user = (userId: string) => `/api/v2/users/${pathId(userId)}`;
+  const orderPath = (orderId: string) => `/api/v2/orders/${pathId(orderId)}`;
 
   return {
     /** A new user; Gaian makes the id. */
     createUser: (): Promise<User> => send(userSchema, "POST", "/api/v2/users"),
 
     /** `kycStatus: "PROCESSING"` is not the outcome: poll `markets` for it. 409 when KYC is already on file. */
-    submitKyc: (userId: string, kyc: KycSubmission): Promise<KycResult> =>
+    submitKyc: async (userId: string, kyc: KycSubmission): Promise<KycResult> =>
       send(kycSchema, "POST", `${user(userId)}/kyc`, { body: kyc }),
 
     /** Per country code: `APPROVED`, `PENDING`, `NOT_STARTED` or `REJECTED`. */
@@ -100,10 +110,16 @@ export function createGaian(options: GaianOptions) {
       }),
 
     /** `status`: 0 pending (send the same hash again), 1 verified, 2 failed. None of them throws. */
-    verifyOrder: (orderId: string, transactionHash: string): Promise<Verification> =>
+    verifyOrder: async (orderId: string, transactionHash: string): Promise<Verification> =>
       send(verificationSchema, "POST", `${orderPath(orderId)}/verify`, { body: { transactionHash } }),
 
-    order: (orderId: string): Promise<Order> => send(orderSchema, "GET", orderPath(orderId)),
+    /** Refuses an answer about another order. */
+    order: async (orderId: string): Promise<Order> =>
+      send(
+        orderSchema.refine((order) => order.orderId === orderId, { message: "the answer is about another order", path: ["orderId"] }),
+        "GET",
+        orderPath(orderId),
+      ),
 
     /** Indicative rates for one country. */
     rate: async (country: string): Promise<Rate[]> =>

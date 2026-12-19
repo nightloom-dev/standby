@@ -43,7 +43,7 @@ function setup(deps: Partial<Deps> = {}) {
     contractIds: noContracts,
     now: () => NOW,
     quakeChain: null,
-    relay: { allowList: async () => ({ line: LINE, accountWasmHash: null }), apiKey: "test-key", fetch: channels },
+    relay: { allowList: async () => ({ line: LINE, accountWasmHash: null, webauthnVerifier: null }), apiKey: "test-key", fetch: channels },
     ...deps,
     rpc,
     fetch,
