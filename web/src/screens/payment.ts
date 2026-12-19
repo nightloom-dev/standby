@@ -40,7 +40,7 @@ export type Payment = {
   order: PayOrderResponse | null;
   /**
    * Set just before the passkey is asked for the spend: the last ledger at which that spend can
-   * still show up. From then on this order is never signed again; only a closed prompt clears it.
+   * still show up. From then on this order is never signed again; any NEVER_SENT code clears it.
    */
   watchUntil: number | null;
   /** The spend never showed up by `watchUntil`: nothing moved, and only a new quote goes on. */

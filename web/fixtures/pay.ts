@@ -2,7 +2,8 @@
 // order, the payment after the spend, and an order status that turns final on the second poll,
 // as the real server decides on the poll that sees a terminal Gaian status. A sandbox failure
 // comes after our payment went out, so Standby advances the refund; recorded spend #2 shows a
-// refund before payment.
+// refund before payment. A payment of exactly REVIEW_FIAT is cancelled by Gaian after ours landed:
+// the spend stays held and the status is `review` (the contract's `simulate` only takes "fail").
 import type { PayOrderRequest, PayOrderResponse, PayQuoteRequest, PayQuoteResponse, PaySendRequest, PaySendResponse, PayStatusResponse } from "@standby/api";
 import { parseUnits } from "../src/amounts/index.ts";
 import { PortError } from "../src/ports.ts";
@@ -14,11 +15,13 @@ export const PHP_PER_USDC = "58.42";
 export const SAMPLE_QR =
   "00020101021128490011ph.ppmi.p2m0111SANTPHM2XXX03157771480000000175204591253036085802PH5915SANTOS PHARMACY6014GENERAL SANTOS63045803";
 
+/** The fiat amount whose order Gaian cancels after our payment landed: it ends on "Needs review". */
+export const REVIEW_FIAT = "404";
 const PROTOCOL_FEE = "0.05";
 const MINIMUM_FEE = "0.10";
 const QUOTE_MS = 120_000;
 
-type Order = { quote: PayQuoteResponse; lineId: number; fail: boolean; polls: number; paymentTxHash: string | null; settleTxHash: string | null };
+type Order = { quote: PayQuoteResponse; lineId: number; fail: boolean; review: boolean; polls: number; paymentTxHash: string | null; settleTxHash: string | null };
 
 /** Stroops as a Gaian decimal with four places: "25.7262". */
 function decimal(stroops: bigint): string {
@@ -66,7 +69,7 @@ export function createPay(chain: Chain) {
       const known = quotes.get(quoteId);
       if (!known || known.quote.expiresAtMs < Date.now()) throw new PortError("NOT_FOUND", `No live quote ${quoteId}`);
       const orderId = crypto.randomUUID();
-      orders.set(orderId, { ...known, fail: simulate === "fail", polls: 0, paymentTxHash: null, settleTxHash: null });
+      orders.set(orderId, { ...known, fail: simulate === "fail", review: known.quote.fiatAmount === REVIEW_FIAT, polls: 0, paymentTxHash: null, settleTxHash: null });
       return { orderId, settlementAmount: known.quote.settlementAmount, amountStroops: known.quote.amountStroops };
     },
 
@@ -87,6 +90,8 @@ export function createPay(chain: Chain) {
       if (spend === null || order.paymentTxHash === null || order.polls < 2) {
         return { ...base, status: 4, statusLabel: "processing", outcome: "pending", settleTxHash: null };
       }
+      // Cancelled after our payment landed: nothing is settled, a person decides (server-api.md §4a).
+      if (order.review) return { ...base, status: 30, statusLabel: "cancelled", outcome: "review", settleTxHash: null };
       // Gaian failed the payout after our payment went out and keeps the USDC (Day-1 check 1c):
       // the server advances the refund with settle(paid = false).
       if (order.settleTxHash === null) {

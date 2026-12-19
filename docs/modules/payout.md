@@ -37,7 +37,7 @@ type ChainPort = {
 
 ## Routes
 
-**`GET /api/rate?country=PH`** → `RateResponse`. Takes the Gaian rate entry with this `country`, or the only entry when it names none; reads `fiatCurrency` or `currency`, `exchangeRate` or `rate`. Anything else → 502 `UPSTREAM`.
+**`GET /api/rate?country=PH`** → `RateResponse`. Takes the Gaian rate entry for `country`, or the only one; reads `fiatCurrency` or `currency`, `exchangeRate` or `rate` (the entry shape is unverified). Else → 502 `UPSTREAM`.
 
 **`POST /api/pay/quote`** → `PayQuoteResponse`. Body schema; `parseQr` (`isValid: false` → 422 `QR_INVALID`, no country → `UPSTREAM`); `quote` with `fromAddress` = settlement and the parsed country; `settlementAmount` to stroops, exact (finer than a stroop or not positive → `UPSTREAM`); simulate `line.preview(lineId, amountStroops)`: a contract error answers 409 with its name, before any order exists (AC-09, AC-11).
 
