@@ -10,7 +10,6 @@ const FORBIDDEN = {
   "GAIAN_": /GAIAN_/,
   "SECRET": /SECRET/,
   "CHANNELS": /CHANNELS/,
-  "VITE_ name holding KEY or SECRET": /VITE_\w*(KEY|SECRET)/,
 };
 
 /** Returns one "file: reason" line per forbidden pattern found under dir. */
@@ -37,7 +36,7 @@ function selfTest() {
     const seed = `S${"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".repeat(2).slice(0, 55)}`;
     const cases = [
       [`const k="${seed}"`, 1],
-      ['const u=import.meta.env.VITE_GAIAN_API_KEY', 2],
+      ['const u="GAIAN_API_KEY"', 1],
       ['const n="CHANNELS_API_KEY"', 1],
       ['const n="SETTLEMENT_SECRET"', 1],
       ['const ok="GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"', 0],

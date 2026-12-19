@@ -2,12 +2,14 @@ import { describe, expect, it, vi } from "vitest";
 import { healthSchema } from "../../packages/api/src/index.ts";
 import { createHandler, type Deps } from "./index.ts";
 
+const ORIGIN = "https://standby.example";
+const sameOrigin = { method: "POST", headers: { origin: ORIGIN } };
 const noContracts = async () => ({ line: null, quakeRegistry: null });
 const ledger = (sequence: number) => async () => ({ jsonrpc: "2.0", id: 1, result: { sequence } });
 
 function setup(deps: Partial<Deps> = {}) {
   const rpc = vi.fn(deps.rpc ?? ledger(1234));
-  const handle = createHandler({ rpc, contractIds: deps.contractIds ?? noContracts });
+  const handle = createHandler({ rpc, allowedOrigin: ORIGIN, contractIds: deps.contractIds ?? noContracts });
   const call = (path: string, init?: RequestInit) => handle(new Request(`http://localhost${path}`, init));
   return { rpc, call };
 }
@@ -49,13 +51,25 @@ describe("router", () => {
 
   it("POST /api/rpc goes through the same RPC client and the allow-list", async () => {
     const { rpc, call } = setup();
-    const allowed = await call("/api/rpc", { method: "POST", body: '{"jsonrpc":"2.0","id":2,"method":"getNetwork"}' });
+    const allowed = await call("/api/rpc", { ...sameOrigin, body: '{"jsonrpc":"2.0","id":2,"method":"getNetwork"}' });
     expect(allowed.status).toBe(200);
     expect(rpc).toHaveBeenCalledWith({ jsonrpc: "2.0", id: 2, method: "getNetwork" });
 
-    const blocked = await call("/api/rpc", { method: "POST", body: '{"jsonrpc":"2.0","id":3,"method":"sendTransaction"}' });
+    const blocked = await call("/api/rpc", { ...sameOrigin, body: '{"jsonrpc":"2.0","id":3,"method":"sendTransaction"}' });
     expect(blocked.status).toBe(403);
     expect(rpc).toHaveBeenCalledTimes(1);
+  });
+
+  it("POST from another origin, or with no Origin, is refused before anything is forwarded", async () => {
+    const { rpc, call } = setup();
+    const body = '{"jsonrpc":"2.0","id":4,"method":"getNetwork"}';
+    const others: Record<string, string>[] = [{ origin: "https://evil.example" }, { origin: `${ORIGIN}.evil.example` }, {}];
+    for (const headers of others) {
+      const response = await call("/api/rpc", { method: "POST", headers, body });
+      expect(response.status).toBe(403);
+      expect(await response.json()).toMatchObject({ error: { code: "FORBIDDEN_ORIGIN" } });
+    }
+    expect(rpc).not.toHaveBeenCalled();
   });
 
   it("answers 405 for the wrong method and 404 for unknown paths", async () => {

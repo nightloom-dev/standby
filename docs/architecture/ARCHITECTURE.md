@@ -17,6 +17,7 @@ packages/
   zone-proof/                  TS A  browser prover: home → commitment, snarkjs fullProve in a Web Worker, proof → contract bytes
   api/                         TS B  HTTP API web ⇄ server: zod schemas and types
 server/                        TS B  one entry src/index.ts: handle(Request) → Response; also routes /api/health
+  dev.ts                             local runner: serves handle() on 127.0.0.1:8787 behind the Vite proxy
   src/quake/                   TS B  pure: USGS/EMSC JSON → Reading, match two readings, fixed-point encoding
   src/watch/                   TS B  watchers: fetch USGS and EMSC, match, attest to quake-registry (tick)
   src/feed/                    TS B  GET /api/feed: merged feed + on-chain status

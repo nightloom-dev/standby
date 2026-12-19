@@ -13,13 +13,13 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: deploy-production
-  cancel-in-progress: true
-
 jobs:
   deploy:
     name: Production on Vercel
+    # On the job, not the workflow: a run that is skipped must not cancel a deploy in flight.
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: true
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
@@ -29,13 +29,13 @@ jobs:
       VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
       VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
     steps:
-      - name: Check for the Vercel token
+      - name: Check for the Vercel token and project
         id: token
         run: |
-          if [ -n "$VERCEL_TOKEN" ]; then
+          if [ -n "$VERCEL_TOKEN" ] && [ -n "$VERCEL_ORG_ID" ] && [ -n "$VERCEL_PROJECT_ID" ]; then
             echo "present=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice title=Deploy skipped::The VERCEL_TOKEN secret is not set, so nothing was deployed."
+            echo "::notice title=Deploy skipped::VERCEL_TOKEN, VERCEL_ORG_ID or VERCEL_PROJECT_ID is not set, so nothing was deployed."
           fi
       - uses: actions/checkout@v4
         if: steps.token.outputs.present == 'true'

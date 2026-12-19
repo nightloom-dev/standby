@@ -10,6 +10,8 @@ type ContractIds = Pick<Health, "line" | "quakeRegistry">;
 
 export type Deps = {
   rpc: RpcSend;
+  /** The one origin whose POST requests are accepted (server-api.md §2). */
+  allowedOrigin: string;
   contractIds: () => Promise<ContractIds>;
 };
 
@@ -74,6 +76,10 @@ export function createHandler(deps: Deps): (request: Request) => Promise<Respons
     if (request.method !== route.method) {
       return errorResponse(405, "METHOD_NOT_ALLOWED", `${pathname} accepts ${route.method} only`);
     }
+    // Before the body is read. Every POST route so far; the tick route will check its token instead.
+    if (route.method === "POST" && request.headers.get("origin") !== deps.allowedOrigin) {
+      return errorResponse(403, "FORBIDDEN_ORIGIN", "This origin may not call the API");
+    }
     try {
       return await route.run(request);
     } catch (cause) {
@@ -84,6 +90,8 @@ export function createHandler(deps: Deps): (request: Request) => Promise<Respons
 }
 
 export const handle: (request: Request) => Promise<Response> = createHandler({
-  rpc: createRpcSend(process.env.STELLAR_RPC_URL ?? DEFAULT_RPC_URL),
+  rpc: createRpcSend(process.env.STELLAR_RPC_URL || DEFAULT_RPC_URL),
+  // Unset means local dev (the Vite origin); production sets it, or every POST is refused.
+  allowedOrigin: process.env.ALLOWED_ORIGIN || "http://localhost:5173",
   contractIds: readContractIds,
 });
