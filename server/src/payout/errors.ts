@@ -15,8 +15,12 @@ export class PayoutError extends Error {
 
 const GAIAN_CODES = ["QR_INVALID", "USER_NOT_ELIGIBLE", "CONFLICT"] as const;
 
-/** The three Gaian codes of §3 keep their name; every other Gaian failure is UPSTREAM. */
+/**
+ * The three Gaian codes of §3 keep their name. A 400 BAD_REQUEST is an id the Gaian client refused
+ * before sending: the caller's input, so BAD_REQUEST. Every other Gaian failure is UPSTREAM.
+ */
 export function fromGaian(error: GaianError): PayoutError {
+  if (error.status === 400 && error.code === "BAD_REQUEST") return new PayoutError("BAD_REQUEST", `Gaian: ${error.message}`);
   const code = GAIAN_CODES.find((known) => known === error.code) ?? "UPSTREAM";
   return new PayoutError(code, `Gaian: ${error.message}`);
 }

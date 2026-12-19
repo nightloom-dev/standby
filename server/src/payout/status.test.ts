@@ -206,6 +206,9 @@ describe("GET /api/pay/:orderId", () => {
     const down = setup();
     down.gaian.order.mockRejectedValue(new GaianError(503, "Gaian answered HTTP 503: an empty body"));
     expect(await down.poll()).toEqual(failure(502, "UPSTREAM"));
+    const malformed = setup();
+    malformed.gaian.order.mockRejectedValue(new GaianError(400, "A Gaian id must be 1 to 128 of A-Z", "BAD_REQUEST"));
+    expect(await malformed.poll()).toEqual(failure(400, "BAD_REQUEST"));
   });
 
   it("names the payment only when Gaian's own transaction succeeded on-chain", async () => {
