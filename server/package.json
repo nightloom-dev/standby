@@ -4,5 +4,8 @@
   "type": "module",
   "scripts": {
     "dev": "node --experimental-strip-types dev.ts"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
   }
 }
