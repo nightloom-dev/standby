@@ -1,6 +1,8 @@
 // The write allow-list through the module's entry: which host function and which authorization
 // entries `checkSend` lets through. Every key and id is made at run time.
 import { Account, Address, Asset, Keypair, Networks, Operation, StrKey, TransactionBuilder, hash, xdr } from "@stellar/stellar-sdk";
+import { createECDH, randomBytes } from "node:crypto";
+import { Client as SmartAccountBindings } from "smart-account-kit-bindings";
 import { describe, expect, it } from "vitest";
 import { SEND_FUNCTIONS, checkSend, type SendAllowList } from "./index.ts";
 
@@ -66,6 +68,7 @@ const deployBody = (args: xdr.CreateContractArgsV2, auth = [entry(v1(deployer), 
   func: deploy(args).toXdr("base64"),
   auth,
 });
+/** The kit's sendXdr() body: a signed envelope with one operation. */
 const xdrBody = (func: xdr.HostFunction) => {
   const builder = new TransactionBuilder(new Account(deployer, "1"), { fee: "100", networkPassphrase: Networks.TESTNET });
   const transaction = builder.addOperation(Operation.invokeHostFunction({ func, auth: [] })).setTimeout(30).build();
@@ -73,32 +76,38 @@ const xdrBody = (func: xdr.HostFunction) => {
 };
 
 describe("host function (server-api.md §6)", () => {
-  it("allows each listed line function, as { func, auth } and as { xdr }", () => {
+  it("allows each listed line function", () => {
     expect([...SEND_FUNCTIONS].sort()).toEqual(["create_line", "join", "set_home", "spend", "unlock"]);
     for (const name of SEND_FUNCTIONS) {
       const body = callBody(invokeArgs(LINE, name, [xdr.ScVal.scvU32(1)]));
       expect(checkSend(body, ALLOW)).toEqual({ ok: true, params: body });
-      const envelope = xdrBody(invoke(invokeArgs(LINE, name)));
-      expect(checkSend(envelope, ALLOW)).toEqual({ ok: true, params: envelope });
     }
   });
 
   it("refuses another contract, another function, settle and attest", () => {
     const calls = [invokeArgs(contractId("other"), "spend"), ...["preview", "settle", "attest", "Spend", ""].map((name) => invokeArgs(LINE, name))];
-    for (const args of calls) {
-      expect(checkSend(callBody(args), ALLOW)).toMatchObject(REFUSED);
-      expect(checkSend(xdrBody(invoke(args)), ALLOW)).toMatchObject(REFUSED);
-    }
+    for (const args of calls) expect(checkSend(callBody(args), ALLOW)).toMatchObject(REFUSED);
   });
 
   it("allows the kit's wallet deploy: V2, an address preimage, the WASM hash, one passkey signer, no policy", () => {
     const body = deployBody(create());
     expect(checkSend(body, ALLOW)).toEqual({ ok: true, params: body });
     expect(checkSend(body, { ...ALLOW, line: null, accountWasmHash: WASM.toUpperCase() })).toMatchObject({ ok: true });
-    expect(checkSend(xdrBody(deploy(create())), ALLOW)).toMatchObject({ ok: true });
     // The credential id is the only part of the key data that varies in length.
     const longKey = create({ constructorArgs: walletArgs([external(VERIFIER, keyData(66))]) });
     expect(checkSend(deployBody(longKey), ALLOW)).toMatchObject({ ok: true });
+  });
+
+  it("allows constructor arguments encoded by the kit's own bindings, the way buildDeployTransaction does", () => {
+    // smart-account-kit dist/kit/deploy-ops.js lines 261-280: one External signer of the verifier and
+    // buildKeyData(publicKey, credentialId), which is the two concatenated; no policies.
+    const { spec } = new SmartAccountBindings({ contractId: WALLET, networkPassphrase: Networks.TESTNET, rpcUrl: "https://rpc.invalid" });
+    const publicKey = createECDH("prime256v1").generateKeys(); // uncompressed P-256: 65 bytes, first 4
+    const keyData = Buffer.concat([publicKey, randomBytes(16)]);
+    const signers = [{ tag: "External" as const, values: [VERIFIER, keyData] as const }];
+    const constructorArgs = spec.funcArgsToScVals("__constructor", { signers, policies: new Map() });
+    const body = deployBody(create({ constructorArgs }));
+    expect(checkSend(body, ALLOW)).toEqual({ ok: true, params: body });
   });
 
   it("refuses a deploy of other code, from an asset, by the old create-contract function, and a WASM upload", () => {
@@ -110,10 +119,7 @@ describe("host function (server-api.md §6)", () => {
       xdr.HostFunction.hostFunctionTypeCreateContract(old),
       xdr.HostFunction.hostFunctionTypeUploadContractWasm(new Uint8Array(8)),
     ];
-    for (const func of others) {
-      expect(checkSend({ func: func.toXdr("base64"), auth: [] }, ALLOW)).toMatchObject(REFUSED);
-      expect(checkSend(xdrBody(func), ALLOW)).toMatchObject(REFUSED);
-    }
+    for (const func of others) expect(checkSend({ func: func.toXdr("base64"), auth: [] }, ALLOW)).toMatchObject(REFUSED);
   });
 
   it("refuses a deploy whose constructor arguments are not exactly the kit's", () => {
@@ -141,21 +147,15 @@ describe("host function (server-api.md §6)", () => {
       walletArgs([external()], xdr.ScVal.scvVoid()),
       walletArgs([external()], xdr.ScVal.scvVec([Address.fromString(contractId("policy")).toScVal()])),
     ];
-    for (const constructorArgs of wrong) {
-      const args = create({ constructorArgs });
-      expect(checkSend(deployBody(args), ALLOW)).toMatchObject(REFUSED);
-      expect(checkSend(xdrBody(deploy(args)), ALLOW)).toMatchObject(REFUSED);
-    }
+    for (const constructorArgs of wrong) expect(checkSend(deployBody(create({ constructorArgs })), ALLOW)).toMatchObject(REFUSED);
   });
 
   it("allows nothing while the deployment has no ids: never an open relay", () => {
     const empty: SendAllowList = { line: null, accountWasmHash: null, webauthnVerifier: null };
-    const bodies = [callBody(invokeArgs(LINE, "spend")), xdrBody(invoke(invokeArgs(LINE, "spend"))), deployBody(create()), xdrBody(deploy(create()))];
-    for (const body of bodies) expect(checkSend(body, empty)).toMatchObject(REFUSED);
+    for (const body of [callBody(invokeArgs(LINE, "spend")), deployBody(create())]) expect(checkSend(body, empty)).toMatchObject(REFUSED);
     // A deploy needs both smart-account ids.
     for (const missing of [{ accountWasmHash: null }, { webauthnVerifier: null }]) {
       expect(checkSend(deployBody(create()), { ...ALLOW, ...missing })).toMatchObject(REFUSED);
-      expect(checkSend(xdrBody(deploy(create())), { ...ALLOW, ...missing })).toMatchObject(REFUSED);
     }
   });
 });
@@ -242,9 +242,6 @@ describe("body shape", () => {
       { func: good.func, auth: ["AAAA"] },
       { func: good.func, auth: [...good.auth, ` ${good.auth[0]}`] },
       { func: 7, auth: [] },
-      { xdr: "garbage" },
-      { xdr: good.func },
-      { xdr: 7 },
       // Both shapes at once, and parameters that Channels knows but this relay does not pass.
       { ...good, ...envelope },
       { ...good, skipWait: true },
@@ -256,18 +253,10 @@ describe("body shape", () => {
     }
   });
 
-  it("refuses an envelope with two operations, a non-Soroban operation or a fee bump", () => {
-    const spend = Operation.invokeHostFunction({ func: invoke(invokeArgs(LINE, "spend")), auth: [] });
-    const payment = Operation.payment({ destination: deployer, asset: Asset.native(), amount: "1" });
-    const transaction = (...operations: xdr.Operation[]) => {
-      const builder = new TransactionBuilder(new Account(deployer, "1"), { fee: "100", networkPassphrase: Networks.TESTNET });
-      for (const operation of operations) builder.addOperation(operation);
-      return builder.setTimeout(30).build();
-    };
-    const feeBump = TransactionBuilder.buildFeeBumpTransaction(deployer, "200", transaction(spend), Networks.TESTNET);
-    const envelopes = [transaction(spend, spend), transaction(payment), transaction(spend, payment), feeBump];
-    for (const signed of envelopes) {
-      expect(checkSend({ xdr: signed.toEnvelope().toXdr("base64") }, ALLOW)).toMatchObject(REFUSED);
+  it("refuses { xdr } whatever it holds, the kit's own deploy and an allowed call included", () => {
+    const bodies = [xdrBody(invoke(invokeArgs(LINE, "spend"))), xdrBody(deploy(create())), { xdr: "garbage" }, { xdr: 7 }];
+    for (const body of bodies) {
+      expect(checkSend(body, ALLOW)).toEqual({ ...REFUSED, message: "/api/send does not relay { xdr }; send { func, auth }" });
     }
   });
 });
