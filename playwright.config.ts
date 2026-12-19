@@ -1,4 +1,6 @@
-// Playwright runs only e2e/. The specs need live services, so they are not part of scripts/verify.
+// Playwright runs only e2e/, in Chromium. The screen specs run on the fixture preview and need
+// only the web dev server (WEB_PORT, default 5173). The live specs (LIVE=1) also start the server
+// runner on 8787 and need testnet. Not part of scripts/verify: CI has no browser.
 import { globSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -16,17 +18,25 @@ function chromium(): string | undefined {
   return newest && join(cache, newest);
 }
 
+const live = Boolean(process.env.LIVE);
+const webPort = Number(process.env.WEB_PORT ?? 5173);
+const web = {
+  command: "npm run dev -w web",
+  url: `http://localhost:${webPort}`,
+  env: { WEB_PORT: String(webPort) },
+  reuseExistingServer: false,
+};
+
 export default defineConfig({
   testDir: "e2e",
   // A testnet transaction needs a closed ledger.
   timeout: 90_000,
   use: {
-    baseURL: "http://localhost:5173",
+    baseURL: `http://localhost:${webPort}`,
     browserName: "chromium",
     launchOptions: { executablePath: chromium() },
   },
-  webServer: [
-    { command: "npm run dev -w server", url: "http://localhost:8787/api/health", reuseExistingServer: false },
-    { command: "npm run dev -w web", url: "http://localhost:5173", reuseExistingServer: false },
-  ],
+  webServer: live
+    ? [{ command: "npm run dev -w server", url: "http://localhost:8787/api/health", reuseExistingServer: false }, web]
+    : [web],
 });
