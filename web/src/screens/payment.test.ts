@@ -128,6 +128,19 @@ test("while Gaian's verify says 0, the send is repeated before the poll starts",
   expect(payStatus.mock.invocationCallOrder[0]).toBeGreaterThan(paySend.mock.invocationCallOrder[2] ?? 0);
 });
 
+test("a verify that stays 0 gets exactly three sends, then the poll decides", async () => {
+  const { ports, paySend, payStatus } = counted();
+  paySend.mockResolvedValue({ paymentTxHash: "pay-tx", verify: { status: 0 } });
+  const payment = newPayment();
+  const done = pay(ports, request(), payment, live);
+  await vi.advanceTimersByTimeAsync(30_000);
+  const result = await done;
+  expect(paySend).toHaveBeenCalledTimes(3);
+  expect(payStatus).toHaveBeenCalledTimes(1);
+  expect(payment.paymentTxHash).toBe("pay-tx");
+  expect(result.pay?.outcome).toBe("paid");
+});
+
 test("CONFLICT at the send step means the order closed after the spend", async () => {
   const { ports, paySend } = counted();
   paySend.mockRejectedValue(new PortError("CONFLICT", "The order is not open"));

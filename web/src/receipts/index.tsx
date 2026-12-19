@@ -79,16 +79,23 @@ const SPEND_STATUS = {
 
 /**
  * A spend as people should read it: its on-chain status, or "review" while it is pending and the
- * server says Gaian closed the order after our payment went out (server-api.md §4). The shares
- * stay held then, until a person settles it with Gaian.
+ * server says so: Gaian closed the order, and our payment went out or Gaian's transaction no
+ * longer passes the checks (server-api.md §4). The shares stay held until a person settles it.
  */
 export function spendState(spend: Pick<Spend, "status">, pay: PayStatusResponse | null): SpendStatus | "review" {
   return spend.status === "pending" && pay?.outcome === "review" ? "review" : spend.status;
 }
 
-/** One line under a spend that needs review: what is held, and who acts. */
-export const REVIEW_NOTE =
-  "Gaian closed the order after our payment went out. The family's shares stay held until a person settles it with Gaian.";
+/**
+ * One line under a spend that needs review: why, and who acts. `paymentTxHash` is set only once
+ * our payment landed; without it, review means Gaian's transaction failed the checks.
+ */
+export function reviewNote(pay: PayStatusResponse | null): string {
+  const why = pay?.paymentTxHash
+    ? "Gaian closed the order after our payment to it went out."
+    : "Gaian closed the order, and its transaction no longer passes our checks, so it cannot be told whether money left.";
+  return `${why} The family's shares stay held until a person settles it with Gaian.`;
+}
 
 export function SpendStatusChip({ status }: { status: SpendStatus | "review" }) {
   const { tone, label, Icon } = SPEND_STATUS[status];
@@ -134,7 +141,7 @@ export function SpendReceipt({
         </span>
         <SpendStatusChip status={state} />
       </div>
-      {state === "review" ? <p className="muted">{REVIEW_NOTE}</p> : null}
+      {state === "review" ? <p className="muted">{reviewNote(pay)}</p> : null}
       <p className="muted">
         Order <span className="mono">{spend.orderRef}</span>
         {pay === null ? null : <> · Gaian says “{pay.statusLabel}”</>}

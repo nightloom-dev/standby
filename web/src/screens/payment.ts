@@ -120,7 +120,7 @@ export async function pay(
       try {
         return await ports.paySend({ orderId, spendTxHash });
       } catch (cause) {
-        // Here CONFLICT means Gaian's order closed after the spend: nothing was paid out.
+        // Here CONFLICT means Gaian's order is no longer open after the spend: nothing was signed.
         if (cause instanceof PortError && cause.code === "CONFLICT") throw new PortError("ORDER_CLOSED", cause.message);
         throw cause;
       }

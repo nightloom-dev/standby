@@ -24,7 +24,6 @@ export function Chip({ tone = "neutral", icon, children }: { tone?: ChipTone; ic
   );
 }
 
-/** A block standing where content will be. Sizes are CSS lengths. */
 /** A loading state: one live region, busy and named; the skeletons inside are hidden from assistive tech. */
 export function Busy({ label, className, children }: { label: string; className?: string; children: ReactNode }) {
   return (
@@ -34,6 +33,7 @@ export function Busy({ label, className, children }: { label: string; className?
   );
 }
 
+/** A block standing where content will be. Sizes are CSS lengths. */
 export function Skeleton({ width = "100%", height = "1em" }: { width?: string; height?: string }) {
   const style: CSSProperties = { width, height };
   return <span className="skeleton" style={style} aria-hidden="true" />;

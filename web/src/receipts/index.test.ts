@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { explorerUrl, isReplay, replayText, shortId } from "./index.tsx";
+import { explorerUrl, isReplay, replayText, reviewNote, shortId, spendState } from "./index.tsx";
 
 const line = { createdMs: 1_797_400_000_000 };
 
@@ -32,4 +32,13 @@ test("long ids are shortened, short ones are left whole", () => {
   expect(shortId("9f2c41d7a05b3e8812f4c6a9d0e37b5a1c84f6e2b7d9035a6c1e8f4072d3ab12")).toBe("9f2c41…ab12");
   expect(shortId("CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA", 4, 4)).toBe("CBIE…DAMA");
   expect(shortId("us7000u6t1")).toBe("us7000u6t1");
+});
+
+test("review: only a pending spend, and the note says why from what the server gives", () => {
+  const review = { spendId: 3, paymentTxHash: "pay-tx", status: 20, statusLabel: "failed", outcome: "review", settleTxHash: null } as const;
+  expect(spendState({ status: "pending" }, review)).toBe("review");
+  expect(spendState({ status: "refunded" }, review)).toBe("refunded");
+  expect(reviewNote(review)).toMatch(/^Gaian closed the order after our payment to it went out\./);
+  expect(reviewNote({ ...review, paymentTxHash: null })).toMatch(/no longer passes our checks/);
+  expect(reviewNote({ ...review, paymentTxHash: null })).toMatch(/stay held until a person settles it with Gaian\.$/);
 });

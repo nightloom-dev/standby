@@ -120,15 +120,15 @@ const TEXT: Partial<Record<PortErrorCode, { title: string; body: string }>> = {
   PROVER_FAILED: { title: "The proof could not be made", body: "The prover stopped on this device. Try again." },
   SPEND_MISMATCH: {
     title: "The server could not match the spend to this order",
-    body: "Nothing reached the merchant. A spend transaction that failed moved no money. One that went through stays held until Gaian closes the order; then it is refunded if our payment can no longer land, otherwise the order goes to review. The family line shows which.",
+    body: "The server signed nothing, so nothing reached the merchant. A spend transaction that failed moved no money. One that went through stays held: it is refunded once Gaian closes the order and Gaian's transaction has expired, but if that transaction fails our checks, a person reviews it with Gaian. The family line shows which.",
   },
   XDR_MISMATCH: {
     title: "Gaian's payment did not check out",
-    body: "The server signed nothing, so nothing reached the merchant. The family's shares stay held until Gaian closes the order; then they are refunded if our payment can no longer land, otherwise the order goes to review. The family line shows which.",
+    body: "The server signed nothing, so nothing reached the merchant. The family's shares stay held. If Gaian's transaction only expired, they are refunded once Gaian closes the order; if it failed our checks, a person reviews it with Gaian. The family line shows which.",
   },
   ORDER_CLOSED: {
-    title: "Gaian closed this order before paying out",
-    body: "Nothing reached the merchant. The family's shares stay held until the payment Gaian prepared expires, within an hour; then they are refunded, or the order goes to review. The family line shows which. Wait for that before paying this merchant again.",
+    title: "Gaian's order is no longer open",
+    body: "The server signed nothing, so nothing reached the merchant. The family's shares stay held: once Gaian has closed the order and its transaction has expired, they are refunded. The family line shows the outcome. Wait for it before paying this merchant again.",
   },
   SPEND_LOST: {
     title: "The spend never reached the chain",

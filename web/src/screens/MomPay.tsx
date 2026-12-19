@@ -263,7 +263,7 @@ export function MomPay({
           : state === "refunded"
             ? "The payout failed, and each share went back"
             : state === "review"
-              ? "The payout failed after our payment went out"
+              ? "Gaian closed the order, and it needs review"
               : "Gaian is still working on it"}
       </StepTitle>
       {state === "pending" ? (

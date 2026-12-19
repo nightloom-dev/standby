@@ -204,7 +204,7 @@ export type PortErrorCode =
   // The port is not wired in this build.
   | "UNAVAILABLE"
   // The web's own, in mom's payment (screens/payment.ts): a signed spend never landed before its
-  // signature expired; /api/pay/send answered CONFLICT, so the order closed after the spend.
+  // signature expired; /api/pay/send answered CONFLICT: the order is no longer open after the spend.
   | "SPEND_LOST"
   | "ORDER_CLOSED";
 

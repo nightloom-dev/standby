@@ -157,7 +157,8 @@ for (const width of WIDTHS) {
       await press(page, page.getByRole("button", { name: "Get a quote" }));
       await expect(page.getByText(/ends in a refund or in review is not checked live yet/)).toBeVisible();
       await press(page, page.getByRole("button", { name: "Confirm with passkey" }));
-      await expect(title).toHaveText("The payout failed after our payment went out", { timeout: 15_000 });
+      await expect(title).toHaveText("Gaian closed the order, and it needs review", { timeout: 15_000 });
+      await expect(page.locator(".receipt")).toContainText("after our payment to it went out");
       await expect(page.locator(".receipt").getByText("Needs review", { exact: true })).toBeVisible();
       await expect(page.locator(".receipt")).toContainText("stay held until a person settles it with Gaian");
       await expect(trail.getByText("Needs review", { exact: true })).toBeVisible();
