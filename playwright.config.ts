@@ -19,6 +19,8 @@ function chromium(): string | undefined {
 }
 
 const live = Boolean(process.env.LIVE);
+// BASE_URL points the specs at a deployed site (AC-13 on prod): no local servers then.
+const remote = process.env.BASE_URL;
 const webPort = Number(process.env.WEB_PORT ?? 5173);
 const web = {
   command: "npm run dev -w web",
@@ -32,11 +34,13 @@ export default defineConfig({
   // A testnet transaction needs a closed ledger.
   timeout: 90_000,
   use: {
-    baseURL: `http://localhost:${webPort}`,
+    baseURL: remote ?? `http://localhost:${webPort}`,
     browserName: "chromium",
     launchOptions: { executablePath: chromium() },
   },
-  webServer: live
-    ? [{ command: "npm run dev -w server", url: "http://localhost:8787/api/health", reuseExistingServer: false }, web]
-    : [web],
+  webServer: remote
+    ? []
+    : live
+      ? [{ command: "npm run dev -w server", url: "http://localhost:8787/api/health", reuseExistingServer: false }, web]
+      : [web],
 });
