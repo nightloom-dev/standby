@@ -35,7 +35,7 @@
 
 **Errors, as read from source.** The kit keeps only the message of a relayer failure (`dist/kit/tx-ops.js` line 54, `dist/kit/deploy-ops.js` line 164). For our error body its relayer client writes `Relayer request failed with status <HTTP status>` (`dist/relayer.js` lines 98–122), and `errors.ts` reads the status out of that text. `errors.test.ts` runs the kit's own `RelayerClient` against our error bodies, so a kit upgrade that changes the text fails the test.
 
-**e2e.** `e2e/wallet.spec.ts` creates a wallet in Chromium with a CDP virtual WebAuthn authenticator. It needs the testnet RPC and a Channels key in the server environment, so it runs only with `LIVE=1 npx playwright test` and is not part of `scripts/verify`. `playwright.config.ts` starts both dev servers itself and never downloads a browser: `PW_CHROMIUM` names the binary, else the newest Chromium build in `~/.cache/ms-playwright` is used.
+**e2e.** `e2e/wallet.spec.ts` creates a wallet in Chromium with a CDP virtual WebAuthn authenticator. It needs the testnet RPC and a Channels key in the server environment, so it runs only with `LIVE=1 npx playwright test` and is not part of `scripts/verify`. `playwright.config.ts` starts both dev servers itself and never downloads a browser: `PW_CHROMIUM` names the binary, else the newest Chromium build in the Playwright browser cache is used.
 
 **Known limits.**
 
