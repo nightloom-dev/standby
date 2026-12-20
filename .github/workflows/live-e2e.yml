@@ -11,6 +11,10 @@ on:
       qr:
         description: Sandbox merchant QR
         default: "00020101021238600010A00000072701300006970407011697040000000000180208QRIBFTTA53037045802VN63047A5B"
+      video:
+        description: Record the browser (for the demo video)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -32,7 +36,16 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       # scripts/seed loads .env; the keys themselves come from the environment.
-      - run: touch .env && npx playwright test e2e/ac-13.spec.ts --reporter=line
+      # video: the same config with Playwright's screen recording on, written here, not committed.
+      - run: |
+          touch .env
+          config=playwright.config.ts
+          if [ "${{ inputs.video }}" = "true" ]; then
+            config=live-video.config.ts
+            printf '%s\n' 'import base from "./playwright.config.ts";' \
+              'export default { ...base, use: { ...base.use, viewport: { width: 1280, height: 800 }, video: { mode: "on" as const, size: { width: 1280, height: 800 } } } };' > "$config"
+          fi
+          npx playwright test e2e/ac-13.spec.ts --reporter=line -c "$config"
         env:
           LIVE: "1"
           BASE_URL: ${{ inputs.base_url }}
