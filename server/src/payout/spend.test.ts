@@ -87,6 +87,13 @@ describe("checkSpend", () => {
 
   const unknown: TransactionEvents = { status: "NOT_FOUND", spent: [], transfers: [] };
 
+  it("names both amounts when the shares are not the payment's", async () => {
+    expect(await run(spendEvents(), "Pending", STROOPS + 1n).result).toEqual({
+      ok: false,
+      reason: `the shares add up to ${STROOPS} stroops, not to the payment's amount of ${STROOPS + 1n}`,
+    });
+  });
+
   it("reads again while the RPC does not know the transaction yet, and passes once it does", async () => {
     vi.useFakeTimers();
     // The first read is made as `run` starts the check.
