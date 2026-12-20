@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# N7: build and deploy quake-registry and line on Stellar testnet, write deployments/testnet.json
+# (public ids only, shape of docs/architecture/contracts/config.md §1).
+# Keys come from .env (DEPLOY_SECRET, SETTLEMENT_SECRET, WATCHER_USGS_SECRET, WATCHER_EMSC_SECRET) and are never
+# printed or passed on a command line. Rerunnable: each run deploys fresh contracts and rewrites the file
+# (after N4 lands, rerun it so line gets the real vk; then rerun scripts/seed).
+# THRESHOLD=1 scripts/deploy-contracts: SPEC §9 cut 3, only the usgs watcher.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+set -a; . ./.env; set +a
+# .env sets STELLAR_RPC_URL, which the CLI reads too: it then wants the passphrase as well
+export STELLAR_NETWORK=testnet STELLAR_NETWORK_PASSPHRASE="Test SDF Network ; September 2015" STELLAR_ACCOUNT="$DEPLOY_SECRET"
+
+pub() { node -e 'console.log(require("@stellar/stellar-sdk").Keypair.fromSecret(process.env[process.argv[1]]).publicKey())' "$1"; }
+ADMIN=$(pub DEPLOY_SECRET) SETTLEMENT=$(pub SETTLEMENT_SECRET) USGS=$(pub WATCHER_USGS_SECRET) EMSC=$(pub WATCHER_EMSC_SECRET)
+USDC=CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA   # Circle testnet USDC SAC (SPEC appendix A)
+FX=CCSSOHTBL3LEWUCBBEB5NJFC2OKFRC74OWEIJIZLRJBGAAU4VMU5NV4W     # Reflector testnet FX (SPEC §2)
+THRESHOLD=${THRESHOLD:-2}
+if [ "$THRESHOLD" = 1 ]; then WATCHERS="{\"$USGS\":\"usgs\"}"; else WATCHERS="{\"$USGS\":\"usgs\",\"$EMSC\":\"emsc\"}"; fi
+
+# vk.json (snarkjs) -> VerificationKey bytes (zone-proof.md §4: G1 be(X)||be(Y); G2 be(X.c1)||be(X.c0)||be(Y.c1)||be(Y.c0)).
+# Before N4 there is no vk.json: a zero key, ignored while unlock is quorum-only (zone-proof.md, cut).
+VK=$(node -e '
+const fs = require("fs"), f = "circuits/zone/build/vk.json";
+const be = (n) => BigInt(n).toString(16).padStart(64, "0");
+const g1 = (p) => be(p[0]) + be(p[1]);
+const g2 = (p) => be(p[0][1]) + be(p[0][0]) + be(p[1][1]) + be(p[1][0]);
+const z = (n) => "0".repeat(2 * n);
+const v = fs.existsSync(f) && JSON.parse(fs.readFileSync(f, "utf8"));
+console.log(JSON.stringify(v
+  ? { alpha: g1(v.vk_alpha_1), beta: g2(v.vk_beta_2), gamma: g2(v.vk_gamma_2), delta: g2(v.vk_delta_2), ic: v.IC.map(g1) }
+  : { alpha: z(64), beta: z(128), gamma: z(128), delta: z(128), ic: [] }));')
+
+stellar contract build
+W=target/wasm32v1-none/release
+REGISTRY=$(stellar contract deploy --wasm $W/quake_registry.wasm -- \
+  --admin "$ADMIN" --watchers "$WATCHERS" --threshold "$THRESHOLD")
+LINE=$(stellar contract deploy --wasm $W/line.wasm -- \
+  --admin "$ADMIN" --usdc $USDC --registry "$REGISTRY" --fx $FX --settlement "$SETTLEMENT" --vk "$VK")
+
+mkdir -p deployments
+LINE=$LINE REGISTRY=$REGISTRY USDC=$USDC FX=$FX SETTLEMENT=$SETTLEMENT USGS=$USGS EMSC=$EMSC node -e '
+const e = process.env;
+const d = {
+  line: e.LINE, quakeRegistry: e.REGISTRY, usdcSac: e.USDC, reflectorFx: e.FX, settlement: e.SETTLEMENT,
+  watchers: { usgs: e.USGS, emsc: e.EMSC },
+  // smart-account-kit testnet values (SPEC §10 check 6; the kit demo/.env.example)
+  smartAccount: {
+    accountWasmHash: "c514d35ea67eaea9bfc1fb3327854c0c06111bc1ddebd4fe217c504c1004b9e1",
+    webauthnVerifier: "CC7EKIHQP3TN4CARQDND6CEOY2UXLWWC2X5GHTD5NLAT7BG5GPZIOM3F",
+  },
+};
+require("fs").writeFileSync("deployments/testnet.json", JSON.stringify(d, null, 2) + "\n");'
+echo "line $LINE"
+echo "quake-registry $REGISTRY"
+echo "https://stellar.expert/explorer/testnet/contract/$LINE"
