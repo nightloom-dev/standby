@@ -30,7 +30,7 @@ function counted() {
     chain.push({ spendId: chain.length + 3, lineId: 1, amount: "257262000", orderRef, shares: [], status: "pending", txHash: `spend-${orderRef}`, timeMs: Date.now() });
   const payOrder = vi.fn<Ports["payOrder"]>(async () => {
     orders += 1;
-    return { orderId: `order-${orders}`, settlementAmount: "25.7262", amountStroops: "257262000" };
+    return { orderId: `order-${orders}`, settlementAmount: "25.7262", amountStroops: "257262000", paymentXdr: `xdr-${orders}` };
   });
   const signAndSubmit = vi.fn<Ports["wallet"]["signAndSubmit"]>(async (call) => {
     if (call.fn !== "spend") throw new Error(`unexpected ${call.fn}`);
@@ -69,6 +69,13 @@ test("a send that fails is retried alone: one order, one spend signed", async ()
   expect(paySend).toHaveBeenCalledTimes(2);
   expect(done.spend.txHash).toBe("spend-order-1");
   expect(done.pay?.outcome).toBe("paid");
+});
+
+test("the order's payment XDR goes back with every send and every status poll", async () => {
+  const { ports, paySend, payStatus } = counted();
+  await pay(ports, request(), newPayment(), live);
+  expect(paySend).toHaveBeenCalledWith({ orderId: "order-1", spendTxHash: "spend-order-1", paymentXdr: "xdr-1" });
+  expect(payStatus).toHaveBeenCalledWith("order-1", "xdr-1");
 });
 
 test("a relay timeout whose spend lands 5 s later is watched for, never signed again", async () => {

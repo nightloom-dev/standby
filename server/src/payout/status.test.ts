@@ -2,7 +2,7 @@ import type { Transaction } from "@stellar/stellar-sdk";
 import { describe, expect, it, vi } from "vitest";
 import { payStatusResponseSchema } from "../../../packages/api/src/index.ts";
 import { GaianError, type Order, type OrderStatus } from "../gaian/index.ts";
-import { makeDeps, makeWorld, NOW_S, ORDER_ID, read, SETTLE_TX } from "./fixtures/world.ts";
+import { makeDeps, makeWorld, NOW_S, ORDER_ID, read, sealed, SETTLE_TX } from "./fixtures/world.ts";
 import { createPayout } from "./index.ts";
 
 const world = makeWorld();
@@ -12,13 +12,20 @@ const OTHER_TX = "9b".repeat(32);
 // Past its maxTime by more than the 60 s margin: it can no longer land.
 const DEAD_TX = world.transaction(undefined, { timebounds: { minTime: 0, maxTime: NOW_S - 61 } });
 
-/** The flow after a spend and a landed payment, with the Gaian order as given. */
-function setup(order: Partial<Order> = {}, transaction: Transaction = GAIAN_TX) {
+/** The flow after a spend and a landed payment, with the Gaian order as given; the poll carries `transaction` as `xdr`, or no `xdr` for null. */
+function setup(order: Partial<Order> = {}, transaction: Transaction | null = GAIAN_TX) {
   const deps = makeDeps(world);
-  deps.gaian.order.mockResolvedValue(world.order(transaction.toXDR(), order));
+  deps.gaian.order.mockResolvedValue(world.order(order));
   deps.payments.status.mockResolvedValue("SUCCESS");
   const pay = createPayout(deps);
-  return { ...deps, poll: async () => read(world, await pay.status(ORDER_ID)) };
+  return { ...deps, poll: async () => read(world, await pay.status(ORDER_ID, transaction ? { xdr: sealed(world, transaction.toXDR()) } : {})) };
+}
+/** One poll with the order, the XDR and the RPC's answer as given: nothing is settled, the outcome stays pending. */
+async function expectPending(order: Partial<Order>, transaction: Transaction | null, onChain: "SUCCESS" | "NOT_FOUND" | "FAILED") {
+  const flow = setup(order, transaction);
+  flow.payments.status.mockResolvedValue(onChain);
+  expect((await flow.poll()).body).toMatchObject({ outcome: "pending", spendId: 7, paymentTxHash: null, settleTxHash: null });
+  expect(flow.chain.settle).not.toHaveBeenCalled();
 }
 const completed = { status: 10, statusLabel: "completed" } as const;
 const CLOSED = [
@@ -64,14 +71,37 @@ describe("GET /api/pay/:orderId", () => {
 
   it("does not settle as paid while our payment is in no ledger, and logs it", async () => {
     const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
-    for (const [order, onChain] of [[{}, "NOT_FOUND"], [{}, "FAILED"], [{ encodedTransaction: null }, "SUCCESS"]] as const) {
-      const flow = setup({ ...completed, ...order });
-      flow.payments.status.mockResolvedValue(onChain);
-      expect((await flow.poll()).body).toMatchObject({ outcome: "pending", spendId: 7, paymentTxHash: null, settleTxHash: null });
-      expect(flow.chain.settle).not.toHaveBeenCalled();
+    for (const [transaction, onChain] of [[GAIAN_TX, "NOT_FOUND"], [GAIAN_TX, "FAILED"], [null, "SUCCESS"]] as const) {
+      await expectPending(completed, transaction, onChain);
     }
     expect(warned).toHaveBeenCalledTimes(3);
     warned.mockRestore();
+  });
+
+  it("settles as paid when GET order rounds settlementAmount to 6 decimals", async () => {
+    const flow = setup({ ...completed, settlementAmount: "9.876543" });
+    expect((await flow.poll()).body).toMatchObject({ outcome: "paid", paymentTxHash: HASH, settleTxHash: SETTLE_TX });
+    expect(flow.chain.settle).toHaveBeenCalledExactlyOnceWith(7, true);
+  });
+
+  it("without an xdr (the line screen) settles nothing, and still reports a settled spend from the chain", async () => {
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const pending = setup(completed, null);
+    expect((await pending.poll()).body).toMatchObject({ outcome: "pending", spendId: 7, paymentTxHash: null, settleTxHash: null });
+    expect(pending.payments.status).not.toHaveBeenCalled();
+    expect(pending.chain.settle).not.toHaveBeenCalled();
+    warned.mockRestore();
+    const paid = setup(completed, null);
+    paid.chain.spendStatus.mockResolvedValue("Paid");
+    expect((await paid.poll()).body).toMatchObject({ outcome: "paid", spendId: 7, settleTxHash: SETTLE_TX });
+    expect(paid.chain.settle).not.toHaveBeenCalled();
+  });
+
+  it("answers BAD_REQUEST for an empty xdr, before any call", async () => {
+    const flow = setup();
+    const pay = createPayout(flow);
+    expect(await read(world, await pay.status(ORDER_ID, { xdr: "" }))).toEqual(failure(400, "BAD_REQUEST"));
+    expect(flow.gaian.order).not.toHaveBeenCalled();
   });
 
   it.each(CLOSED)("refunds a pending spend on %d %s once our payment cannot land (AC-10)", async (status, statusLabel) => {
@@ -87,10 +117,7 @@ describe("GET /api/pay/:orderId", () => {
     // Until maxTime + 60 s a signed payment may still be on its way (a send that timed out).
     const edge = world.transaction(undefined, { timebounds: { minTime: 0, maxTime: NOW_S - 60 } });
     for (const [transaction, onChain] of [[GAIAN_TX, "NOT_FOUND"], [GAIAN_TX, "FAILED"], [edge, "NOT_FOUND"]] as const) {
-      const flow = setup({ status, statusLabel }, transaction);
-      flow.payments.status.mockResolvedValue(onChain);
-      expect((await flow.poll()).body).toMatchObject({ outcome: "pending", spendId: 7, paymentTxHash: null, settleTxHash: null });
-      expect(flow.chain.settle).not.toHaveBeenCalled();
+      await expectPending({ status, statusLabel }, transaction, onChain);
     }
   });
 
@@ -114,6 +141,18 @@ describe("GET /api/pay/:orderId", () => {
     parallel.chain.spendStatus.mockResolvedValueOnce("Pending").mockResolvedValueOnce("Refunded");
     parallel.chain.settleTxHash.mockResolvedValue(OTHER_TX);
     expect((await parallel.poll()).body).toMatchObject({ statusLabel: "failed", outcome: "refunded", paymentTxHash: HASH, settleTxHash: OTHER_TX });
+  });
+
+  it("treats an xdr /api/pay/order did not seal for this order as no xdr: review, no refund", async () => {
+    // A dead look-alike would make "our payment cannot land" true and refund payers whose payment landed.
+    for (const xdr of [DEAD_TX.toXDR(), sealed(world, DEAD_TX.toXDR(), "ord_other")]) {
+      const deps = makeDeps(world);
+      deps.gaian.order.mockResolvedValue(world.order({ status: 22, statusLabel: "expired" }));
+      deps.payments.status.mockResolvedValue("NOT_FOUND");
+      const { body } = await read(world, await createPayout(deps).status(ORDER_ID, { xdr }));
+      expect(body).toMatchObject({ outcome: "review", paymentTxHash: null, settleTxHash: null });
+      expect(deps.chain.settle).not.toHaveBeenCalled();
+    }
   });
 
   it("does not advance a refund when the failure's code and label disagree", async () => {
@@ -140,10 +179,10 @@ describe("GET /api/pay/:orderId", () => {
     }
   });
 
-  it.each(CLOSED)("answers review, and refunds nothing, on %d %s when no XDR that passes the checks is left", async (status, statusLabel) => {
-    // /api/pay/order checked the XDR, and a passing XDR keeps passing: Gaian dropped or changed it.
+  it.each(CLOSED)("answers review, and refunds nothing, on %d %s without an XDR that passes the checks", async (status, statusLabel) => {
+    // Without the order's XDR the server cannot tell whether our payment landed or can still land.
     const stray = world.transaction([world.pay({ amount: "9.8765433" })]);
-    for (const [order, transaction] of [[{ encodedTransaction: null }, GAIAN_TX], [{ memo: null }, DEAD_TX], [{}, stray]] as const) {
+    for (const [order, transaction] of [[{}, null], [{ depositAddress: world.payers[0] }, DEAD_TX], [{}, stray]] as const) {
       const flow = setup({ status, statusLabel, ...order }, transaction);
       expect((await flow.poll()).body).toMatchObject({ outcome: "review", spendId: 7, paymentTxHash: null, settleTxHash: null });
       expect(flow.chain.settle).not.toHaveBeenCalled();
@@ -249,8 +288,8 @@ describe("GET /api/pay/:orderId", () => {
     }
     // An order without its XDR, or with one the key would never sign: there is no hash to look for.
     const stray = world.transaction([world.pay({ amount: "9.8765433" })]);
-    for (const [order, transaction] of [[{ encodedTransaction: null }, GAIAN_TX], [{}, stray]] as const) {
-      const flow = setup(order, transaction);
+    for (const transaction of [null, stray]) {
+      const flow = setup({}, transaction);
       expect((await flow.poll()).body).toMatchObject({ paymentTxHash: null, outcome: "pending", spendId: 7 });
       expect(flow.payments.status).not.toHaveBeenCalled();
     }

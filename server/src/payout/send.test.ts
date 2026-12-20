@@ -1,16 +1,18 @@
-import { Keypair, Networks, Transaction, xdr } from "@stellar/stellar-sdk";
+import { Account, Asset, Keypair, Networks, Transaction, xdr } from "@stellar/stellar-sdk";
 import { describe, expect, it, vi } from "vitest";
 import { paySendResponseSchema } from "../../../packages/api/src/index.ts";
 import { GaianError, type Order, type OrderStatus } from "../gaian/index.ts";
-import { makeDeps, makeWorld, NOW_S, ORDER_ID, read, SPEND_TX } from "./fixtures/world.ts";
+import { makeDeps, makeWorld, NOW_S, ORDER_ID, read, sealed, SPEND_TX } from "./fixtures/world.ts";
 import { createPayout, createSettlementSigner, type PayoutDeps } from "./index.ts";
 
 const world = makeWorld();
-const SEND = { orderId: ORDER_ID, spendTxHash: SPEND_TX };
 const GAIAN_TX = world.transaction();
 const HASH = Buffer.from(GAIAN_TX.hash()).toString("hex");
+const SEND = { orderId: ORDER_ID, spendTxHash: SPEND_TX, paymentXdr: sealed(world, GAIAN_TX.toXDR()) };
+/** The request with another payment XDR. */
+const sending = (transaction: Transaction) => ({ ...SEND, paymentXdr: sealed(world, transaction.toXDR()) });
 
-function setup(change: Partial<PayoutDeps> = {}, order: Order = world.order(GAIAN_TX.toXDR())) {
+function setup(change: Partial<PayoutDeps> = {}, order: Order = world.order()) {
   const deps = makeDeps(world);
   deps.gaian.order.mockResolvedValue(order);
   const pay = createPayout({ ...deps, ...change });
@@ -33,7 +35,7 @@ describe("POST /api/pay/send", () => {
     expect(status).toBe(200);
     expect(paySendResponseSchema.parse(body)).toEqual({ paymentTxHash: HASH, verify: { status: 1 } });
 
-    // Step 5 in its order: order, (XDR) landed already?, spend, first spend for the order, still pending, submit, verify.
+    // Step 5 in its order: order, (XDR checked) landed already?, spend, first spend for the order, still pending, submit, verify.
     const calls = [gaian.order, payments.status, chain.transactionEvents, chain.spendByOrderRef, chain.spendStatus, payments.submit, gaian.verifyOrder];
     const order = calls.map(firstCall);
     expect(order).toEqual([...order].sort((a, b) => a - b));
@@ -99,28 +101,78 @@ describe("POST /api/pay/send", () => {
     vi.useRealTimers();
   });
 
-  it("answers XDR_MISMATCH, and signs nothing, when Gaian's transaction is not this order's payment", async () => {
+  it("answers XDR_MISMATCH, and reads no chain and signs nothing, when the XDR sent is not this order's payment", async () => {
     const stranger = Keypair.random().publicKey();
-    const orders = [
-      world.order(world.transaction([world.pay({ destination: stranger })]).toXDR()),
-      world.order(world.transaction([world.pay({ amount: "9.8765433" })]).toXDR()),
-      world.order(world.transaction([world.pay(), world.pay({ destination: stranger })]).toXDR()),
-      world.order(undefined, { memo: null }),
-      world.order(undefined, { encodedTransaction: null }),
-      world.order(undefined, { tokenAddress: `USDC:${stranger}` }),
+    const tampered = [
+      world.transaction([world.pay({ destination: stranger })]),
+      world.transaction([world.pay({ amount: "9.8765433" })]),
+      world.transaction([world.pay({ asset: new Asset("USDC", stranger) })]),
+      world.transaction(undefined, {}, new Account(stranger, "41")),
+      world.transaction([world.pay(), world.pay({ destination: stranger })]),
+      world.transaction([world.pay(), world.pay()]),
+    ].map((transaction) => transaction.toXDR());
+    const cases: [string, Order?][] = [
+      ...tampered.map((given): [string] => [given]),
+      ["not an XDR"],
+      // Gaian's own XDR, but the order says otherwise: another order's payment.
+      [GAIAN_TX.toXDR(), world.order({ depositAddress: stranger })],
+      [GAIAN_TX.toXDR(), world.order({ settlementAmount: "9.876542" })],
+      [GAIAN_TX.toXDR(), world.order({ settlementAmount: null })],
     ];
-    for (const order of orders) {
+    for (const [given, order] of cases) {
       const flow = setup({}, order);
-      expect(await flow.send()).toEqual(failure(409, "XDR_MISMATCH"));
+      expect(await flow.send({ ...SEND, paymentXdr: sealed(world, given) })).toEqual(failure(409, "XDR_MISMATCH"));
       expect(flow.payments.status).not.toHaveBeenCalled();
+      expect(flow.chain.transactionEvents).not.toHaveBeenCalled();
       expectNothingSigned(flow);
     }
   });
 
-  it("checks the spend before the XDR", async () => {
-    const flow = setup({}, world.order(undefined, { memo: null }));
+  it("answers XDR_MISMATCH, and signs nothing, for a paymentXdr /api/pay/order did not seal for this order", async () => {
+    const raw = GAIAN_TX.toXDR();
+    const [, mac = ""] = SEND.paymentXdr.split(".");
+    const forged = [
+      raw, // no MAC: an XDR of the caller's choosing
+      `${raw}.${mac.slice(1)}x`, // a changed MAC
+      `${world.transaction(undefined, { timebounds: { minTime: 0, maxTime: NOW_S + 299 } }).toXDR()}.${mac}`, // another XDR under this order's MAC
+      sealed(world, raw, "ord_other"), // sealed for another order
+      createSettlementSigner(Keypair.random().secret()).seal(ORDER_ID, raw), // sealed under another key
+    ];
+    for (const paymentXdr of forged) {
+      const flow = setup();
+      expect(await flow.send({ ...SEND, paymentXdr })).toEqual(failure(409, "XDR_MISMATCH"));
+      expect(flow.chain.transactionEvents).not.toHaveBeenCalled();
+      expectNothingSigned(flow);
+    }
+  });
+
+  it("checks the XDR before the spend", async () => {
+    const flow = setup();
     flow.chain.spendStatus.mockResolvedValue("Paid");
+    expect(await flow.send(sending(world.transaction([world.pay({ amount: "9.8765433" })])))).toEqual(failure(409, "XDR_MISMATCH"));
+  });
+
+  it("pays when GET order rounds settlementAmount to 6 decimals, matching the spend to the XDR's amount", async () => {
+    // Order b636749d: the spend drew 18086311 stroops, the XDR paid 1.8086311, GET order said 1.808631.
+    const flow = setup({}, world.order({ settlementAmount: "9.876543" }));
+    expect(await flow.send()).toEqual({ status: 200, body: { paymentTxHash: HASH, verify: { status: 1 } } });
+    expect(flow.payments.submit).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers SPEND_MISMATCH when the spend matches the rounded figure but not the XDR's amount", async () => {
+    const flow = setup({}, world.order({ settlementAmount: "9.876543" }));
+    const good = world.spendEvents();
+    const [spent] = good.spent;
+    const [transfer, ...rest] = good.transfers;
+    if (!spent || !transfer) throw new Error("the world has no spend");
+    const short = (amount: bigint) => amount - 2n;
+    flow.chain.transactionEvents.mockResolvedValue({
+      ...good,
+      spent: [{ ...spent, shares: spent.shares.map((share, index) => (index === 0 ? { ...share, amount: short(share.amount) } : share)) }],
+      transfers: [{ ...transfer, amount: short(transfer.amount) }, ...rest],
+    });
     expect(await flow.send()).toEqual(failure(409, "SPEND_MISMATCH"));
+    expectNothingSigned(flow);
   });
 
   it("is safe to repeat: a payment that already landed is not signed again and goes on to verify", async () => {
@@ -133,7 +185,7 @@ describe("POST /api/pay/send", () => {
   });
 
   it("answers a repeat after the spend was settled with the landed payment, reading no spend and signing nothing", async () => {
-    const flow = setup({}, world.order(GAIAN_TX.toXDR(), { status: 10, statusLabel: "completed" }));
+    const flow = setup({}, world.order({ status: 10, statusLabel: "completed" }));
     flow.payments.status.mockResolvedValue("SUCCESS");
     flow.chain.spendStatus.mockResolvedValue("Paid");
     expect(await flow.send()).toEqual({ status: 200, body: { paymentTxHash: HASH, verify: { status: 1 } } });
@@ -143,16 +195,16 @@ describe("POST /api/pay/send", () => {
 
   it("still verifies a landed payment after Gaian's transaction expired and the order completed", async () => {
     const expired = world.transaction(undefined, { timebounds: { minTime: 0, maxTime: NOW_S - 60 } });
-    const flow = setup({}, world.order(expired.toXDR(), { status: 10, statusLabel: "completed" }));
+    const flow = setup({}, world.order({ status: 10, statusLabel: "completed" }));
     flow.payments.status.mockResolvedValue("SUCCESS");
-    expect(await flow.send()).toMatchObject({ status: 200, body: { paymentTxHash: Buffer.from(expired.hash()).toString("hex") } });
+    expect(await flow.send(sending(expired))).toMatchObject({ status: 200, body: { paymentTxHash: Buffer.from(expired.hash()).toString("hex") } });
     expect(flow.payments.submit).not.toHaveBeenCalled();
   });
 
   it("signs nothing for a transaction that expired", async () => {
     const expired = world.transaction(undefined, { timebounds: { minTime: 0, maxTime: NOW_S } });
-    const late = setup({}, world.order(expired.toXDR()));
-    expect(await late.send()).toEqual(failure(409, "XDR_MISMATCH"));
+    const late = setup();
+    expect(await late.send(sending(expired))).toEqual(failure(409, "XDR_MISMATCH"));
     expectNothingSigned(late);
   });
 
@@ -162,7 +214,7 @@ describe("POST /api/pay/send", () => {
     [0, "awaiting_deposit"], // Gaian's own sample order
     [1, null],
   ])("signs for an order Gaian still waits on: %d %s", async (status, statusLabel) => {
-    const flow = setup({}, world.order(GAIAN_TX.toXDR(), { status, statusLabel }));
+    const flow = setup({}, world.order({ status, statusLabel }));
     expect((await flow.send()).status).toBe(200);
     expect(flow.payments.submit).toHaveBeenCalledTimes(1);
   });
@@ -182,7 +234,7 @@ describe("POST /api/pay/send", () => {
     [1, "processing"], // an open code with a closed label
     [10, "awaiting_deposit"], // a closed code with an open label
   ])("answers CONFLICT, and signs nothing, for any other order state: %d %s", async (status, statusLabel) => {
-    const flow = setup({}, world.order(GAIAN_TX.toXDR(), { status, statusLabel }));
+    const flow = setup({}, world.order({ status, statusLabel }));
     expect(await flow.send()).toEqual(failure(409, "CONFLICT"));
     expectNothingSigned(flow);
   });
@@ -217,8 +269,10 @@ describe("POST /api/pay/send", () => {
   it("refuses to sign without the settlement key or with another account's key, and names no secret", async () => {
     const stranger = Keypair.random();
     for (const secret of [undefined, "", "not-a-seed", stranger.secret()]) {
-      const flow = setup({ sign: createSettlementSigner(secret) });
-      const answer = await flow.send();
+      const sign = createSettlementSigner(secret);
+      const flow = setup({ sign });
+      // With another account's seed, /api/pay/order seals under that seed too; the signer then refuses.
+      const answer = await flow.send(secret === stranger.secret() ? { ...SEND, paymentXdr: sign.seal(ORDER_ID, GAIAN_TX.toXDR()) } : SEND);
       expect(answer).toEqual(failure(500, "INTERNAL"));
       expect(JSON.stringify(answer)).not.toContain(stranger.secret());
       expectNothingSigned(flow);
@@ -226,14 +280,15 @@ describe("POST /api/pay/send", () => {
   });
 
   it("signs nothing when the deployment file names another settlement account", async () => {
-    // The spend's transfers went to the account of the key, which is no longer "the" settlement account.
+    // Gaian's XDR pays from the account of the key, which is no longer "the" settlement account.
     const moved = setup({ deployment: async () => ({ ...world.terms, settlement: Keypair.random().publicKey() }) });
-    expect(await moved.send()).toEqual(failure(409, "SPEND_MISMATCH"));
+    expect(await moved.send()).toEqual(failure(409, "XDR_MISMATCH"));
     expectNothingSigned(moved);
   });
 
   it("answers BAD_REQUEST for a body outside the schema, before any call", async () => {
-    for (const body of [null, "text", {}, { orderId: ORDER_ID }, { ...SEND, spendTxHash: SPEND_TX.toUpperCase() }, { ...SEND, spendTxHash: "5e" }, { ...SEND, orderId: "" }]) {
+    const { paymentXdr: _, ...noXdr } = SEND;
+    for (const body of [null, "text", {}, { orderId: ORDER_ID }, noXdr, { ...SEND, paymentXdr: "" }, { ...SEND, paymentXdr: null }, { ...SEND, spendTxHash: SPEND_TX.toUpperCase() }, { ...SEND, spendTxHash: "5e" }, { ...SEND, orderId: "" }]) {
       const flow = setup();
       expect(await flow.send(body)).toEqual(failure(400, "BAD_REQUEST"));
       expect(flow.gaian.order).not.toHaveBeenCalled();

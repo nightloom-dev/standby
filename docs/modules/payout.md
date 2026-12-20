@@ -41,30 +41,30 @@ type ChainPort = {
 
 **`POST /api/pay/quote`** → `PayQuoteResponse`. Body schema; `parseQr` (`isValid: false` → 422 `QR_INVALID`, no country → `UPSTREAM`); `quote` with `fromAddress` = settlement and the parsed country; `settlementAmount` to stroops, exact (finer than a stroop or not positive → `UPSTREAM`); simulate `line.preview(lineId, amountStroops)`: a contract error answers 409 with its name, before any order exists (AC-09, AC-11).
 
-**`POST /api/pay/order`** → `PayOrderResponse`. `placeOrder` (`simulate: "fail"` → header `x-sandbox-outcome: fail`). Then the XDR checks below run on the new order, without signing: an order the key would refuse is answered `UPSTREAM` now, before mom signs a spend for it.
+**`POST /api/pay/order`** → `PayOrderResponse`. `placeOrder` (`simulate: "fail"` → header `x-sandbox-outcome: fail`). Then the XDR checks below run on its `encodedTransaction`, without signing: an order the key would refuse is answered `UPSTREAM` now, before mom signs a spend. Gaian sends the XDR only here: it is returned as `paymentXdr` = `${xdr}.${mac}`, sealed to the order by an HMAC under a key derived from `SETTLEMENT_SECRET` (`settlement.ts` `seal`/`unseal`), and `amountStroops` is its amount.
 
 **`POST /api/pay/send`** → `PaySendResponse`. In this order; nothing is signed before step 4:
 
-1. Gaian `order(orderId)`. Unknown → 404 `NOT_FOUND`. If Gaian's XDR passes the checks of step 3 and `getTransaction(hash)` is `SUCCESS`, an earlier request already paid: go straight to step 5, whatever the spend has become since (a repeat after settle answers the landed hash). Nothing is signed.
-2. Spend checks (`spend.ts`), any failure → 409 `SPEND_MISMATCH`: `getTransaction(spendTxHash)` is `SUCCESS` (`NOT_FOUND`: re-read for 5 s); exactly one `spent` event from the deployment's `line` with `order_ref = orderId`; its shares sum to `settlementAmount × 10^7`; the `transfer` events of the deployment's `usdcSac` into `settlement` sum to the same; `spendByOrderRef(orderId)` is this `spend_id` (step 6 settles it); `spend_of(spend_id)` is `Pending`.
-3. XDR checks (`xdr.ts`, pure; their result is the one of step 1), any failure → 409 `XDR_MISMATCH`:
-   1. the order has `encodedTransaction`, `depositAddress`, `memo`, `tokenAddress`, `settlementAmount` (none null or empty), and `settlementAmount` is a positive whole number of stroops;
-   2. `encodedTransaction` decodes and is canonical base64 (re-encoding gives the same string), so the bytes checked are the bytes signed;
+1. Gaian `order(orderId)`. Unknown → 404 `NOT_FOUND`.
+2. `settlement.ts` `unseal`: the MAC of `paymentXdr` is this order's, else 409 `XDR_MISMATCH`. Then XDR checks (`xdr.ts`, pure) on its XDR part, any failure → 409 `XDR_MISMATCH`:
+   1. the order has `depositAddress` and `settlementAmount` (GET order repeats no XDR, memo or token), a positive whole number of stroops;
+   2. the XDR decodes and is canonical base64 (re-encoding gives the same string), so the bytes checked are the bytes signed;
    3. a plain v1 envelope: no fee bump, no v0, no signature yet;
    4. transaction source = `settlement`, a plain `G…` account (not muxed);
    5. fee ≤ 1 000 000 stroops (0.1 XLM);
    6. preconditions are plain time bounds (no ledger bounds, sequence conditions or extra signers); `minTime` ≤ now + 60 s; `maxTime` set and ≤ now + 1 h;
    7. no Soroban data;
-   8. memo is `MEMO_TEXT` and its bytes equal the order's `memo`;
+   8. memo is a non-empty `MEMO_TEXT`;
    9. exactly one operation, a `payment` (a path payment, merge, set-options or anything else fails); an operation source, if any, is `settlement`;
    10. destination = the order's `depositAddress`, exactly (a muxed form fails);
-   11. asset: its testnet contract id equals the deployment's `usdcSac` (pins code and issuer), and the order's `tokenAddress` names it as the SAC id, `USDC:<issuer>` or the bare issuer;
-   12. amount = `settlementAmount` in stroops, as `bigint`.
-   The hash is computed with the testnet passphrase, the only one the module knows.
+   11. asset: its testnet contract id equals the deployment's `usdcSac` (pins code and issuer);
+   12. amount = `settlementAmount` in stroops; one of at most 6 decimals (GET rounds it) matches an amount < 10 stroops away. The XDR's amount is the payment's amount from here on.
+   The hash uses the testnet passphrase. If `getTransaction(hash)` is `SUCCESS`, an earlier request already paid: go to step 5, whatever the spend has become since. Nothing is signed.
+3. Spend checks (`spend.ts`), any failure → 409 `SPEND_MISMATCH`: `getTransaction(spendTxHash)` is `SUCCESS` (`NOT_FOUND`: re-read for 5 s); exactly one `spent` event from the deployment's `line` with `order_ref = orderId`; its shares sum to the payment's amount; the `transfer` events of the deployment's `usdcSac` into `settlement` sum to the same; `spendByOrderRef(orderId)` is this `spend_id` (the spend step 6 will settle); `spend_of(spend_id)` is `Pending`. Integer stroops only.
 4. The payment was `FAILED` on-chain → 502 `UPSTREAM`. The order must be open (an allow-list): code `0` or `1` and label `pending` or `awaiting_deposit` (or no label); any other code, label or pair → 409 `CONFLICT`. `maxTime` passed → 409 `XDR_MISMATCH`. Then the signer checks the key (below), adds one signature to the unchanged transaction, and `submit` sends it. `sendTransaction` `ERROR` is success only if that same hash has landed meanwhile; otherwise it, `TRY_AGAIN_LATER`, a `FAILED` result or no ledger after 8 s → `UPSTREAM`.
 5. Gaian `verifyOrder(orderId, hash)`; its `status` is returned as is (0 = not seen yet: repeat the request).
 
-**`GET /api/pay/:orderId`** → `PayStatusResponse`. Gaian `order` (unknown → 404). The label is Gaian's `statusLabel`, else the documented label of `status`. The order's state counts only when code and label agree: open (`0`/`1` with `pending`/`awaiting_deposit`), completed (`10` with `completed`), closed (`20`, `21`, `22` with `failed`, `cancelled`, `expired`); any other pair is "other". `paymentTxHash` is the hash of Gaian's XDR when it passes the XDR checks and `getTransaction` says `SUCCESS`, else null. Our payment *cannot land* when Gaian's XDR passes the checks, `getTransaction` does not find it in a ledger, and now > `maxTime` + 60 s (margin for the ledger's clock). No XDR that passes the checks proves nothing: `/api/pay/order` ran the same checks and a passing XDR keeps passing, so Gaian dropped or changed the fields, and the payment may have been signed. The spend is `spendByOrderRef(orderId)`; none → `pending`, `spendId: null`. A `Pending` spend:
+**`GET /api/pay/:orderId`** → `PayStatusResponse`. Gaian `order` (unknown → 404). The label is Gaian's `statusLabel`, else the documented label of `status`. The order's state counts only when code and label agree: open (`0`/`1` with `pending`/`awaiting_deposit`), completed (`10` with `completed`), closed (`20`, `21`, `22` with `failed`, `cancelled`, `expired`); any other pair is "other". `paymentTxHash` is the hash of the `xdr` query parameter (the order's `paymentXdr`) when it passes the XDR checks and `getTransaction` says `SUCCESS`, else null. Our payment *cannot land* when that XDR passes, `getTransaction` does not find it, and now > `maxTime` + 60 s (ledger clock margin). Without an `xdr` that passes (the line screen sends none) the server cannot tell whether a payment landed or can still land. The spend is `spendByOrderRef(orderId)`; none → `pending`, `spendId: null`. A `Pending` spend:
 
 | Order | Our payment | Action | `outcome` |
 | --- | --- | --- | --- |
@@ -90,12 +90,11 @@ type ChainPort = {
 
 - **One order at a time.** Gaian's XDR is sourced from the settlement account and fixes its next sequence number. Two open orders carry the same number, so only one of them can land; the other fails `txBadSeq` and is refunded once Gaian closes it.
 - **RPC retention.** "Cannot land" reads `getTransaction`, which forgets a transaction after the RPC's retention window (about a day by default). A `GET` after that window sees a payment that did land as not landed, and a closed order is then refunded although Gaian was paid. For the demo this is safe: one order at a time and the web's 2 s polling settle every spend within seconds. The later fix: one `getLedgerEntries` read of the settlement account; if its current sequence number is at or past the XDR's `seqNum`, that number is used up and the payment cannot land any more (and may have landed), so the order goes to `review` instead of a refund unless `getTransaction` shows the payment failed.
-- **No lock.** The step-1 and step-6 guards close the double payout for a send that timed out or raced the order's expiry; two sends of the same order sign the same transaction, which lands once.
+- **No lock; the web carries the XDR, sealed.** The guards of steps 2 and 6 close the double payout for a send that timed out or raced the order's expiry. The MAC stops a look-alike XDR (other memo, sequence or `maxTime`): send answers `XDR_MISMATCH`, status treats it as no XDR (nothing settled; a closed order is `review`).
 
 ## Not verified until a live run
 
-- That Gaian's `GET /api/v2/orders/{id}` repeats `encodedTransaction`, `memo`, `depositAddress`, `tokenAddress` (gaian.md, open point 7). If not, `send` answers `XDR_MISMATCH` and `status` never names the payment.
-- The form of `tokenAddress` for Stellar, the time bounds and fee of Gaian's XDR (a life over 1 h or a fee over 0.1 XLM is refused), and the shape of a rate entry.
+- The time bounds and fee of Gaian's XDR (a life over 1 h or a fee over 0.1 XLM is refused), and the shape of a rate entry.
 - That `x-sandbox-outcome` belongs on Place Order (server-api.md, open question 7).
 - Timing: a slow ledger can push `/api/pay/send` past 10 s; the web then repeats it, which is safe.
 - How the bindings decode SAC `transfer` events (topics `transfer, from, to`, data the amount) for `transactionEvents`.

@@ -36,15 +36,27 @@ test("feed asks for the days and unwraps the quakes", async () => {
 });
 
 test("a POST carries its body as JSON and an order id is escaped in the path", async () => {
-  const order = { orderId: "ord_1", settlementAmount: "25.0", amountStroops: "250000000" };
+  const order = { orderId: "ord_1", settlementAmount: "25.0", amountStroops: "250000000", paymentXdr: "AAAA+b/c=" };
   const post = answering(200, order);
-  await createHttpPorts(post.send).payOrder({ quoteId: "q/1" });
+  expect(await createHttpPorts(post.send).payOrder({ quoteId: "q/1" })).toEqual(order);
   expect(post.calls[0]?.init?.method).toBe("POST");
   expect(post.calls[0]?.init?.body).toBe('{"quoteId":"q/1"}');
 
   const get = answering(404, { error: { code: "NOT_FOUND", message: "no such order" } });
   expect(await codeOf(createHttpPorts(get.send).payStatus("a/b"))).toBe("NOT_FOUND");
   expect(get.calls[0]?.path).toBe("/api/pay/a%2Fb");
+});
+
+test("the status poll carries the payment XDR URL-encoded, and an order without one is refused", async () => {
+  const get = answering(404, { error: { code: "NOT_FOUND", message: "no such order" } });
+  await codeOf(createHttpPorts(get.send).payStatus("ord_1", "AAAA+b/c="));
+  const path = get.calls[0]?.path ?? "";
+  expect(path).toBe("/api/pay/ord_1?xdr=AAAA%2Bb%2Fc%3D");
+  expect(new URL(path, "http://x").searchParams.get("xdr")).toBe("AAAA+b/c=");
+
+  // An older server's answer: no XDR to carry, so the web stops before mom signs a spend.
+  const old = answering(200, { orderId: "ord_1", settlementAmount: "25.0", amountStroops: "250000000" });
+  expect(await codeOf(createHttpPorts(old.send).payOrder({ quoteId: "q1" }))).toBe("BAD_RESPONSE");
 });
 
 test("an error envelope keeps its code, contract error names included", async () => {

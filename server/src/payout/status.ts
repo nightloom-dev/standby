@@ -39,15 +39,18 @@ export function orderState(order: OrderView): OrderState {
 
 const OUTCOME = { Pending: "pending", Paid: "paid", Refunded: "refunded" } as const;
 
-export async function payStatus(flow: Flow, orderId: string): Promise<PayStatusResponse> {
-  const { gaian, chain, payments, terms, nowMs } = flow;
+/** `paymentXdr`: the XDR of /api/pay/order, as the `xdr` query parameter; the line screen polls without it. */
+export async function payStatus(flow: Flow, orderId: string, paymentXdr?: string): Promise<PayStatusResponse> {
+  const { gaian, chain, payments, sign, terms, nowMs } = flow;
   const order = await gaian.order(orderId).catch(orNotFound("order"));
   const state = orderState(order);
+  // An XDR not sealed by /api/pay/order for this order counts as no XDR.
+  const xdr = paymentXdr === undefined ? undefined : (sign.unseal(orderId, paymentXdr) ?? undefined);
 
   // Our payment is Gaian's transaction, so its hash follows from the XDR. It is reported once it
-  // succeeded on-chain. No passing XDR proves nothing: /api/pay/order ran the same checks and a
-  // passing XDR keeps passing, so Gaian dropped or changed the fields.
-  const checked = checkPaymentXdr(order, terms, nowMs);
+  // succeeded on-chain. Without an XDR that passes the checks the server cannot tell whether a
+  // payment landed or can still land: nothing is settled as paid and nothing is refunded.
+  const checked = checkPaymentXdr(xdr, order, terms, nowMs);
   const payment = checked.ok ? checked.payment : null;
   const onChain = payment && (await payments.status(payment.hash).catch(orUpstream("Stellar RPC getTransaction")));
   const paymentTxHash = payment && onChain === "SUCCESS" ? payment.hash : null;

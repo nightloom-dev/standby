@@ -110,7 +110,7 @@ export async function pay(
     onStep("order");
     payment.order = await ports.payOrder(fail ? { quoteId, simulate: "fail" } : { quoteId });
   }
-  const { orderId, amountStroops } = payment.order;
+  const { orderId, amountStroops, paymentXdr } = payment.order;
 
   if (payment.spendTxHash === null && payment.watchUntil === null) {
     onStep("sign");
@@ -137,7 +137,7 @@ export async function pay(
     onStep("send");
     const send = async () => {
       try {
-        return await ports.paySend({ orderId, spendTxHash });
+        return await ports.paySend({ orderId, spendTxHash, paymentXdr });
       } catch (cause) {
         // Here CONFLICT means Gaian's order is no longer open after the spend: nothing was signed.
         if (cause instanceof PortError && cause.code === "CONFLICT") throw new PortError("ORDER_CLOSED", cause.message);
@@ -165,7 +165,7 @@ export async function pay(
   while (alive() && Date.now() < until && !FINAL.includes(payment.status?.outcome ?? "pending")) {
     if (payment.status !== null || misses > 0) await sleep(POLL_MS);
     try {
-      payment.status = await ports.payStatus(orderId);
+      payment.status = await ports.payStatus(orderId, paymentXdr);
       misses = 0;
       onStep("poll");
     } catch (cause) {

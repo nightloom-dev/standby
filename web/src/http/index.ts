@@ -73,7 +73,11 @@ export function createHttpPorts(send: Fetch = (input, init) => fetch(input, init
     payQuote: (body) => request(send, payQuoteResponseSchema, "/api/pay/quote", body),
     payOrder: (body) => request(send, payOrderResponseSchema, "/api/pay/order", body),
     paySend: (body) => request(send, paySendResponseSchema, "/api/pay/send", body),
-    payStatus: (orderId) =>
-      request(send, payStatusResponseSchema, `/api/pay/${encodeURIComponent(orderId)}`),
+    payStatus: (orderId, paymentXdr) =>
+      request(
+        send,
+        payStatusResponseSchema,
+        `/api/pay/${encodeURIComponent(orderId)}${paymentXdr ? `?xdr=${encodeURIComponent(paymentXdr)}` : ""}`,
+      ),
   };
 }

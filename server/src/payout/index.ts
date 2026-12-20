@@ -7,6 +7,7 @@ import {
   payQuoteRequestSchema,
   payQuoteResponseSchema,
   paySendRequestSchema,
+  payStatusQuerySchema,
   rateQuerySchema,
   rateResponseSchema,
   type PayOrderResponse,
@@ -34,8 +35,8 @@ export type Payout = {
   quote(body: unknown): Promise<Response>;
   order(body: unknown): Promise<Response>;
   send(body: unknown): Promise<Response>;
-  /** GET /api/pay/:orderId. */
-  status(orderId: string): Promise<Response>;
+  /** GET /api/pay/:orderId; `query` is the URL's query as an object. */
+  status(orderId: string, query?: unknown): Promise<Response>;
 };
 
 function parse<T>(schema: z.ZodType<T>, input: unknown): T {
@@ -128,14 +129,16 @@ export function createPayout(deps: PayoutDeps): Payout {
 
   async function order(body: unknown): Promise<PayOrderResponse> {
     const { quoteId, simulate } = parse(payOrderRequestSchema, body);
-    const { gaian, terms, nowMs } = await flow();
+    const { gaian, sign, terms, nowMs } = await flow();
     const placed = await gaian.placeOrder({ quoteId, sandboxOutcome: simulate }).catch(orNotFound("quote"));
     // Nothing is signed here. An order whose transaction would fail the INV-9 checks of
     // /api/pay/send is refused now, before mom signs the spend and while no money has moved.
-    const checked = checkPaymentXdr(placed, terms, nowMs);
+    // Gaian sends the XDR with this answer only: the web carries it, sealed to this order, to
+    // /api/pay/send and the status poll, so a caller cannot bring an XDR of its own choosing.
+    const checked = checkPaymentXdr(placed.encodedTransaction, placed, terms, nowMs);
     if (!checked.ok) throw new PayoutError("UPSTREAM", `Gaian's order cannot be paid: ${checked.reason}`);
-    const { settlementAmount, amount } = checked.payment;
-    return { orderId: placed.orderId, settlementAmount, amountStroops: String(amount) };
+    const { settlementAmount, amount, xdr } = checked.payment;
+    return { orderId: placed.orderId, settlementAmount, amountStroops: String(amount), paymentXdr: sign.seal(placed.orderId, xdr) };
   }
 
   return {
@@ -147,6 +150,10 @@ export function createPayout(deps: PayoutDeps): Payout {
         const request = parse(paySendRequestSchema, body);
         return paySend(await flow(), request);
       }),
-    status: (orderId) => respond(async () => payStatus(await flow(), orderId)),
+    status: (orderId, query = {}) =>
+      respond(async () => {
+        const { xdr } = parse(payStatusQuerySchema, query);
+        return payStatus(await flow(), orderId, xdr);
+      }),
   };
 }

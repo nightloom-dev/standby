@@ -64,7 +64,7 @@ const quote: api.PayQuoteResponse = {
   amountStroops: "1000000000",
   shares,
 };
-const order: api.PayOrderResponse = { orderId: "order-1", settlementAmount: "100", amountStroops: "1000000000" };
+const order: api.PayOrderResponse = { orderId: "order-1", settlementAmount: "100", amountStroops: "1000000000", paymentXdr: "AAAAAgAAAAA=" };
 const status: api.PayStatusResponse = {
   status: 10,
   statusLabel: "completed",
@@ -130,13 +130,14 @@ const cases: [name: string, schema: ZodType, valid: unknown, invalid: unknown][]
     { quoteId: quote.quoteId, simulate: "fail" },
     { quoteId: quote.quoteId, simulate: "pass" },
   ],
-  ["payOrderResponseSchema", api.payOrderResponseSchema, order, { ...order, amountStroops: 1000000000 }],
+  ["payOrderResponseSchema", api.payOrderResponseSchema, order, { ...order, paymentXdr: "" }],
   [
     "paySendRequestSchema",
     api.paySendRequestSchema,
+    { orderId: order.orderId, spendTxHash: txHash, paymentXdr: order.paymentXdr },
     { orderId: order.orderId, spendTxHash: txHash },
-    { orderId: order.orderId, spendTxHash: txHash.toUpperCase() },
   ],
+  ["payStatusQuerySchema", api.payStatusQuerySchema, { xdr: order.paymentXdr }, { xdr: "" }],
   [
     "paySendResponseSchema",
     api.paySendResponseSchema,

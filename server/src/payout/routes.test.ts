@@ -1,7 +1,7 @@
 // The pay routes through the router: paths, methods, the Origin check and the wiring before a deploy.
 import { describe, expect, it, vi } from "vitest";
 import { createHandler } from "../index.ts";
-import { AMOUNT, makeDeps, makeWorld, ORDER_ID, read, SETTLE_TX, SPEND_TX, STROOPS } from "./fixtures/world.ts";
+import { AMOUNT, makeDeps, makeWorld, ORDER_ID, read, sealed, SETTLE_TX, SPEND_TX, STROOPS } from "./fixtures/world.ts";
 import { chainNotDeployed, createPaymentRpc, createSettlementSigner, type PayoutDeps } from "./index.ts";
 
 const ORIGIN = "https://standby.example";
@@ -32,7 +32,8 @@ function setup(change: Partial<PayoutDeps> = {}) {
 }
 const failure = (status: number, code: string) => ({ status, body: { error: { code, message: expect.any(String) } } });
 const QUOTE = { lineId: 3, qrString: "00020101021127-test-qr", fiatAmount: "575" };
-const SEND = { orderId: ORDER_ID, spendTxHash: SPEND_TX };
+const XDR = sealed(world, world.transaction().toXDR());
+const SEND = { orderId: ORDER_ID, spendTxHash: SPEND_TX, paymentXdr: XDR };
 
 describe("the pay flow through the router", () => {
   it("runs quote, order, send and status to a paid spend", async () => {
@@ -43,16 +44,18 @@ describe("the pay flow through the router", () => {
     expect(quote).toMatchObject({ status: 200, body: { quoteId: "quo_1", settlementAmount: AMOUNT, amountStroops: String(STROOPS) } });
 
     const order = await post("/api/pay/order", { quoteId: "quo_1" });
-    expect(order).toEqual({ status: 200, body: { orderId: ORDER_ID, settlementAmount: AMOUNT, amountStroops: String(STROOPS) } });
+    expect(order).toEqual({ status: 200, body: { orderId: ORDER_ID, settlementAmount: AMOUNT, amountStroops: String(STROOPS), paymentXdr: XDR } });
 
     // Mom's line.spend(lineId, amountStroops, orderId) lands as SPEND_TX; then the server pays Gaian.
     expect(await post("/api/pay/send", SEND)).toEqual({ status: 200, body: { paymentTxHash: HASH, verify: { status: 1 } } });
     expect(payments.submit).toHaveBeenCalledTimes(1);
 
+    // The poll carries the XDR URL-encoded, as the web sends it (base64 holds "+", "/" and "=").
+    const poll = `/api/pay/${ORDER_ID}?xdr=${encodeURIComponent(XDR)}`;
     payments.status.mockResolvedValue("SUCCESS");
-    expect((await get(`/api/pay/${ORDER_ID}`)).body).toMatchObject({ outcome: "pending", spendId: 7, paymentTxHash: HASH, settleTxHash: null });
-    gaian.order.mockResolvedValue(world.order(undefined, { status: 10, statusLabel: "completed" }));
-    expect(await get(`/api/pay/${ORDER_ID}`)).toEqual({
+    expect((await get(poll)).body).toMatchObject({ outcome: "pending", spendId: 7, paymentTxHash: HASH, settleTxHash: null });
+    gaian.order.mockResolvedValue(world.order({ status: 10, statusLabel: "completed" }));
+    expect(await get(poll)).toEqual({
       status: 200,
       body: { status: 10, statusLabel: "completed", outcome: "paid", spendId: 7, paymentTxHash: HASH, settleTxHash: SETTLE_TX },
     });
