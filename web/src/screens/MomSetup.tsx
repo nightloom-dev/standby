@@ -1,5 +1,5 @@
 // Mom's setup, after her wallet: her home on this phone, a line from the family, and the home
-// linked to that line. Coordinates and salt stay on the device; only the commitment is sent.
+// linked to that line. Coordinates stay on the device; the link sends 32 zero bytes (ADR-0005).
 import type { FeedQuake } from "@standby/api";
 import { Link2, MapPin, Users } from "lucide-react";
 import { type FormEvent, useMemo, useState } from "react";
@@ -49,7 +49,7 @@ export function HomeStep({ feed, radiusKm, onSaved }: { feed: FeedQuake[]; radiu
         </span>
         <StepTitle>Tap your home</StepTitle>
         <p className="muted">
-          Tap the map where you live, or type its coordinates. They stay on this phone: only a commitment to them
+          Tap the map where you live, or type its coordinates. They stay on this phone: nothing about them
           goes on-chain, and no other screen ever shows them.
         </p>
         <form className="home-form" onSubmit={save} noValidate>
@@ -120,7 +120,7 @@ export function LinkHome({
   onLinked,
 }: {
   lineId: number;
-  /** The line already holds a home from another device. */
+  /** The line already holds an older, non-zero home commitment. */
   replaces: boolean;
   home: Home;
   onLinked: () => void;
@@ -142,9 +142,9 @@ export function LinkHome({
       <StepTitle>Link your home to line #{lineId}</StepTitle>
       <p className="muted">
         {replaces
-          ? `Line #${lineId} has a home from another phone. Link this phone's home instead.`
+          ? `Line #${lineId} has an older home link. Link this phone's home instead.`
           : `Your family opened line #${lineId} for you. Link your home so a quake near it can open the line.`}{" "}
-        Only a commitment goes on-chain; it does not say where home is.
+        Nothing about where home is goes on-chain: the home check runs on this device only.
       </p>
       {error === null ? null : <ActionError error={error} />}
       <div className="step__actions">

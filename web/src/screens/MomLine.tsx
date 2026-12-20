@@ -1,5 +1,5 @@
-// Mom's line once it is set up: on standby, a confirmed quake near home that her phone can
-// prove, or open with what the family can pay. The unlock is the seismograph's moment.
+// Mom's line once it is set up: on standby, a confirmed quake near home that can open it,
+// or open with what the family can pay. The unlock is the seismograph's moment.
 import type { RateResponse } from "@standby/api";
 import { Activity, LockOpen, Moon, QrCode } from "lucide-react";
 import { useState } from "react";
@@ -34,7 +34,7 @@ function payerNames(data: LineData): string {
   return new Intl.ListFormat("en-GB", { type: "conjunction" }).format(names);
 }
 
-const UNLOCK_STEPS = ["Reading the line's public inputs", "Proving home is within the radius, on this phone", "Opening the line"];
+const UNLOCK_STEPS = ["Checking the line and the quake", "Preparing the request on this phone", "Opening the line"];
 
 export function UnlockCard({
   data,
@@ -86,8 +86,8 @@ export function UnlockCard({
         {isReplay(quake, line) ? <ReplayLabel quake={quake} /> : null}
       </div>
       <p className="muted">
-        Your phone proves that home is within {line.rule.radiusKm} km of it without saying where home is. Then the
-        line opens for {formatSpan(line.rule.openSecs * 1000)}.
+        The quake watchers confirmed this quake. The check that home is within {line.rule.radiusKm} km of it runs on this
+        phone only. The line opens for {formatSpan(line.rule.openSecs * 1000)}.
       </p>
       {phase < 0 ? null : (
         <Steps label="Opening the line" items={UNLOCK_STEPS.map((label, index) => ({ label, state: stateOf(index) }))} />
@@ -155,8 +155,8 @@ export function StandbyCard({ data }: { data: LineData }) {
       <StepTitle>On standby</StepTitle>
       <p className="muted">
         Nothing leaves your family&rsquo;s wallets until a quake of M{formatUnits(rule.minMagX10, 1, { min: 1, max: 1 })} or
-        stronger is confirmed within {rule.radiusKm} km of home. Then this phone proves it, and the line opens for{" "}
-        {formatSpan(rule.openSecs * 1000)}.
+        stronger happens within {rule.radiusKm} km of home. The line opens for {formatSpan(rule.openSecs * 1000)} when the
+        quake watchers confirm the quake; the home check runs on this phone only.
       </p>
       {latest ? (
         <p className="faint">

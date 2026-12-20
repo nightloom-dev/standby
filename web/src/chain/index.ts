@@ -62,6 +62,8 @@ export function createChainPorts(config: ChainConfig): ChainPorts {
       }),
     );
 
+  // jscpd:ignore-start — same getEvents paging as server/src/chain; INV-12/13 allow sharing only via
+  // packages/*, packages/chain is naezo's; move there after M2 (standby-6pm).
   // ponytail: history is the RPC's event window (about 7 days); older spends, unlocks and lines
   // are not listed. An indexer lifts that.
   async function events(name: string, lineId?: number): Promise<rpc.Api.EventResponse[]> {
@@ -80,6 +82,7 @@ export function createChainPorts(config: ChainConfig): ChainPorts {
     }
     return found;
   }
+  // jscpd:ignore-end
 
   const lineView = async (lineId: number) => unwrap(await client.line({ line_id: lineId }));
 

@@ -14,10 +14,7 @@ describe("the home on this device", () => {
     expect(deviceZone.inZone({ latE6: 0, lonE6: 179_900_000, salt: 1n }, { latE6: 0, lonE6: -179_900_000 }, 100)).toBe(true);
   });
 
-  it("commits to 32 bytes that change with the salt", () => {
-    const commitment = deviceZone.commitHome(home);
-    expect(commitment).toHaveLength(32);
-    expect(deviceZone.commitHome({ ...home })).toEqual(commitment);
-    expect(deviceZone.commitHome({ ...home, salt: 8n })).not.toEqual(commitment);
+  it("commits 32 zero bytes, so nothing about the home goes on-chain", () => {
+    expect(deviceZone.commitHome(home)).toEqual(new Uint8Array(32));
   });
 });

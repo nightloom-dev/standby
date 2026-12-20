@@ -1,7 +1,6 @@
-// The home on this device without ZK (MILESTONES.md, cut of 2026-12-20): the line keeps a hash of
-// the home, `unlock` rests on the watchers' quorum and ignores its proof argument.
+// The home on this device without ZK (ADR-0005): nothing about it goes on-chain (INV-8), `unlock`
+// rests on the watchers' quorum and ignores its proof argument. The radius check here is a hint.
 // ponytail: nothing verifies the distance on-chain. packages/zone-proof replaces this module.
-import { hash } from "@stellar/stellar-sdk";
 import { Buffer } from "buffer";
 import type { Home, Ports } from "./ports.ts";
 
@@ -11,8 +10,8 @@ const UDEG_PER_KM = 8983;
 export const deviceZone: Ports["zone"] = {
   // 31 bytes: below the field size a later circuit would need (zone-proof.md §6).
   randomSalt: () => BigInt(`0x${Buffer.from(crypto.getRandomValues(new Uint8Array(31))).toString("hex")}`),
-  // The salt keeps the on-chain value from giving the place away by trying coordinates.
-  commitHome: (home: Home) => new Uint8Array(hash(Buffer.from(`${home.latE6},${home.lonE6},${home.salt}`))),
+  // 32 zero bytes, not a hash of the home: a hash of a coarse location can be brute-forced.
+  commitHome: () => new Uint8Array(32),
   inZone: (home, epicentre, radiusKm) => {
     const dLat = home.latE6 - epicentre.latE6;
     // The shorter way round, so that a home by the antimeridian is near a quake across it.

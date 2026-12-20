@@ -86,7 +86,7 @@ export function UnlocksPanel({ data, now }: { data: LineData; now: number }) {
     return (
       <EmptyState icon={<Activity size={20} />} title="Never unlocked">
         This line has been on standby since it was created. It opens when a confirmed quake that meets the
-        rule is proven to be near home.
+        rule is confirmed by the quake watchers.
       </EmptyState>
     );
   }
@@ -129,7 +129,7 @@ export function UnlocksPanel({ data, now }: { data: LineData; now: number }) {
               {formatMoment(unlock.openUntil * 1000)}
             </p>
             <div className="row__txs">
-              <TxSlot name="Proof" hash={unlock.txHash} />
+              <TxSlot name="Unlock" hash={unlock.txHash} />
             </div>
           </li>
         );
