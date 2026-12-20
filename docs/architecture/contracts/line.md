@@ -192,7 +192,7 @@ Declared with `#[contractevent]`. Every event has exactly two topics: the event 
 | `spent` | `spend` | `spend_id: u32`, `shares: Vec<Share>`, `order_ref: String` |
 | `settled` | `settle` | `spend_id: u32`, `paid: bool` |
 
-The filter `[*, line_id]` returns a line's whole history. The filter `[spent, *]` returns every spend; the server uses it to find a spend by `order_ref`.
+The filter `[*, line_id]` returns a line's whole history. The filter `[spent, *]` returns every spend. The server does not search events for a spend: it reads the `Order(order_ref)` entry (§8, ADR-0006).
 
 ## 8. Storage and outside calls
 
