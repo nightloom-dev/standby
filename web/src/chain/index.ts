@@ -62,8 +62,8 @@ export function createChainPorts(config: ChainConfig): ChainPorts {
       }),
     );
 
-  // Note: shares the same getEvents paging strategy as server/src/chain; event history is
-  // bounded by the RPC retention window (~7 days).
+  // Note: shares the same getEvents paging strategy as server/src/chain; can be extracted to
+  // packages/chain in the future. Event history is bounded by the RPC retention window (~7 days).
   async function events(name: string, lineId?: number): Promise<rpc.Api.EventResponse[]> {
     const topic = lineId === undefined ? "*" : nativeToScVal(lineId, { type: "u32" }).toXdr("base64");
     const filters: rpc.Api.EventFilter[] = [

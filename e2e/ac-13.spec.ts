@@ -3,14 +3,13 @@
 // AC-10 runs end to end with passkeys on a virtual authenticator. The network log also checks
 // AC-12 at level P: no host but our own origin and the map's.
 //
-// It spends sandbox orders and Channels fair use, so it never runs on push. By hand, or from a
-// workflow_dispatch job, at each milestone:
+// It spends sandbox orders and Channels fair use, so it never runs on push. Run manually or via
+// workflow_dispatch:
 //   LIVE=1 BASE_URL=https://<production host> QR='<sandbox merchant QR>' npx playwright test e2e/ac-13.spec.ts
 // Needs, besides the deployed contracts and live watchers, at least one confirmed quake in the
 // last 7 days. The spec runs `scripts/seed --recipient <address>` itself: a replay line
-// (since = now − 7 d) for that wallet with three payers holding test USDC and allowances. The
-// machine running the spec needs DEMO_PAYER_SECRETS (three seeds) and SETTLEMENT_SECRET in the
-// repo's .env; both are naezo's (N7), and without them the run stops at the seed step.
+// (since = now − 7 d) for that wallet with three payers holding test USDC and allowances.
+// Requires DEMO_PAYER_SECRETS (three testnet seeds) and SETTLEMENT_SECRET in `.env`.
 import { execFileSync } from "node:child_process";
 import { expect, test } from "@playwright/test";
 import { addVirtualAuthenticator } from "./passkey.ts";

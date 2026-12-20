@@ -198,8 +198,8 @@ fn lon_out_of_range_traps() {
     t.c.attest(&t.usgs, &u);
 }
 
-/// An attest one ledger after another must not extend the entries it touches or the
-/// instance, or the execution pays a TTL fee the simulation never priced.
+/// An attest one ledger after another must not extend touched entries or the instance,
+/// otherwise execution pays a TTL fee that simulation did not price.
 #[test]
 fn attest_next_ledger_changes_no_ttl() {
     use soroban_sdk::testutils::{

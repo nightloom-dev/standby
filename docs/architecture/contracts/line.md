@@ -76,7 +76,7 @@ fn ledger(env: Env, line_id: u32) -> Result<Vec<LedgerEntry>, Error>;
 | `join` | `payer` | `Line`, Reflector | `Line` (payers); SAC allowance | `NotFound`, `UnknownCurrency` | `joined` |
 | `set_home` | the line's `recipient` | `Line` | `Line` (home) | `NotFound` | `home_set` |
 | `zone_inputs` | nobody | `Line`, registry `get` | — | `NotFound`, `NoHome`, `NotConfirmed` | — |
-| `unlock` | nobody: the watcher quorum is the authorization (ZK cut, ADR-0005) | `Line`, registry `get` (`Vk` only after N4) | `Line` (`open_until`) | `NotFound`, `NoHome`, `NotConfirmed`, `BelowMagnitude`, `BeforeSince`, `TooOld`, `BadProof` | `unlocked` |
+| `unlock` | nobody: the watcher quorum is the authorization (quorum-only mode, ADR-0005) | `Line`, registry `get` (`Vk` once ZK proofs are enabled) | `Line` (`open_until`) | `NotFound`, `NoHome`, `NotConfirmed`, `BelowMagnitude`, `BeforeSince`, `TooOld`, `BadProof` | `unlocked` |
 | `preview` | nobody | `Line`, Reflector, SAC `balance` and `allowance` | — | `NotFound`, `LineClosed`, `OverLimit`, `UnknownCurrency`, `StaleRate`, `InsufficientLine` | — |
 | `spend` | the line's `recipient` | same as `preview` | `Line` (`used`, `drawn`, `delta`), `Spend(id)`, `NextSpend`, `Order(order_ref)`; SAC balances and allowances | same as `preview` | `spent` |
 | `settle` | `settlement` | `Spend`, `Line` | `Spend` (status); on refund also `Line` and SAC balances | `NotFound`, `AlreadySettled` | `settled` |

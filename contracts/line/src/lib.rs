@@ -1,5 +1,6 @@
 #![no_std]
-//! Payout line (docs/architecture/contracts/line.md). Currently runs in quorum-only unlock mode (ADR-0005): `unlock` accepts a `Proof` argument
+//! Payout line contract (docs/architecture/contracts/line.md).
+//! Currently runs in quorum-only unlock mode (ADR-0005): `unlock` accepts a `Proof` argument
 //! without verifying it on-chain until Groth16 zone verification is enabled.
 mod events;
 mod spend;

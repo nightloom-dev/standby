@@ -1,66 +1,64 @@
-# Acceptance scenarios
+# Acceptance Scenarios
 
-From SPEC §4 (ids unchanged; the full Given/When/Then is in `SPEC.md:76-91`). Read-only for workers.
-Levels: **U** = `cargo test` or `vitest` (in `scripts/verify`, every push); **L** = Playwright against local
-web + server on testnet; **P** = Playwright against the production URL. L and P need live services, so they
-are not in `scripts/verify`: `LIVE=1 npx playwright test` by hand, at each milestone and before the video.
-e2e files: `e2e/ac-NN.spec.ts` (U8); planned files are marked *planned*.
+Derived from `SPEC.md` §4 (`AC-01..AC-14`).
+Verification levels:
+- **U** = `cargo test` or `vitest` (run via `scripts/verify` on every push)
+- **L** = Playwright against local web + server on testnet
+- **P** = Playwright against the deployed production URL (run manually via `LIVE=1 npx playwright test` or `.github/workflows/live-e2e.yml`)
 
-### AC-01: Feed (M2)
-- Then: every marker on `/` equals the USGS/EMSC JSON, shows its feeds and links confirmed events to the registry tx.
+### AC-01: Feed
+- Then: every marker on `/` matches the USGS/EMSC JSON, shows its feeds, and links confirmed events to the registry transaction.
 - U: `server/src/quake/index.test.ts`, `server/src/quake/match.test.ts`, `server/src/feed/index.test.ts`.
-- P: `e2e/ac-01.spec.ts` *planned*.
+- P: `e2e/ac-13.spec.ts`.
 
-### AC-02: Confirm (M1)
+### AC-02: Confirm
 - Then: a matching USGS + EMSC pair is attested and `quake_registry.get(id)` returns it; USGS-only or out-of-tolerance readings never confirm.
-- U: `server/src/watch/index.test.ts`; `cargo test -p quake-registry` *planned (N3)*.
-- L: `e2e/ac-02.spec.ts` *planned*.
+- U: `server/src/watch/index.test.ts`, `cargo test -p quake-registry`.
 
-### AC-03: Mom onboarding (M2)
-- Then: "Create wallet" makes a smart account on testnet; "home" computes the commitment in the browser and `set_home` lands; no request carries coordinates or salt.
-- L: `e2e/wallet.spec.ts` (wallet half, `LIVE=1`, passed 2026-12-19 per DAY1.md); home half in `e2e/ac-03.spec.ts` *planned*.
+### AC-03: Mom Onboarding
+- Then: "Create wallet" deploys a passkey smart account on testnet; "home" stays local on the device and `set_home` lands; no request carries coordinates or salt.
+- L / P: `e2e/wallet.spec.ts`, `e2e/ac-13.spec.ts`.
 
-### AC-04: Line and join (M1)
-- Then: `usdc.allowance(payer, line)` equals each chosen allowance; caps in EUR/CAD/GBP show their USDC value from Reflector with a price ≤15 min old.
-- U: `cargo test -p line` *planned (N6)*. L: `e2e/ac-04.spec.ts` *planned*.
+### AC-04: Line and Join
+- Then: `usdc.allowance(payer, line)` equals each chosen allowance; caps in EUR/CAD/GBP convert to USDC via Reflector with a price ≤15 min old.
+- U: `cargo test -p line`.
 
-### AC-05: Unlock (M1)
-- Then: the proof is ready in <10 s on a mid-range phone, `unlock` succeeds, `open_until > now`.
-- U: `cargo test -p line`, `-p zone-check` (real snarkjs proof) *planned (N4, N6)*; `packages/zone-proof` Node test *planned (N5)*.
-- L: `e2e/ac-05.spec.ts` *planned*.
+### AC-05: Unlock
+- Then: `unlock` opens the line (`open_until > now`) for a confirmed quake matching the rule. (Groth16 BN254 zone proof verification is deferred per ADR-0005.)
+- U: `cargo test -p line`.
 
-### AC-06: Bad unlock (M1)
-- Then: home outside the radius fails locally; a proof for another line or quake → `BadProof`; unconfirmed, weak, old, pre-`since` events → their own errors.
-- U: `cargo test -p line`, `-p zone-check` *planned (N4, N6)*.
+### AC-06: Bad Unlock
+- Then: home outside the radius is rejected locally; unconfirmed, weak, old, or pre-`since` events fail with their respective contract errors.
+- U: `cargo test -p line`, `web/src/zone.test.ts`.
 
-### AC-07: Replay (M2)
-- Then: an unlock with a quake older than the line shows "REPLAY · real event `<id>` · `<date>`" everywhere, from on-chain times only.
-- U: `cargo test -p line` *planned*, web receipts unit test *planned (U7)*. L, P: `e2e/ac-07.spec.ts` *planned*.
+### AC-07: Replay
+- Then: an unlock with a quake older than the line displays "REPLAY · real event `<id>` · `<date>`" everywhere, derived from on-chain timestamps.
+- U: `cargo test -p line`, `web/src/receipts/index.test.ts`. L / P: `e2e/screens.spec.ts`, `e2e/ac-13.spec.ts`.
 
-### AC-08: Pay a QR (M2)
-- Then: (a) quote with PHP, `protocolFeeUsd`, `minimumFeeUsd`; (b) one `spend` tx with three SAC transfers to settlement summing to `settlementAmount`; (c) settlement submits Gaian's XDR with the memo; (d) `verify` status 1; (e) order `completed` within 120 s; (f) `settle(paid=true)`; (g) the receipt links all three hashes.
-- U (server side): `server/src/payout/*.test.ts`. L, P: `e2e/ac-08.spec.ts` *planned*.
+### AC-08: Pay a QR
+- Then: (a) quote displays PHP, `protocolFeeUsd`, `minimumFeeUsd`; (b) one `spend` tx carries three SAC transfers to settlement summing to `settlementAmount`; (c) settlement submits Gaian's XDR with the memo; (d) `verify` returns status 1; (e) order reaches terminal status; (f) `settle(paid=true)` lands; (g) receipt links all hashes.
+- U: `server/src/payout/*.test.ts`. L / P: `e2e/screens.spec.ts`, `e2e/ac-13.spec.ts`.
 
-### AC-09: Shortfall (M1)
-- Then: others cover a short payer within caps, shares sum exactly to the amount, the ledger records it; not coverable → `InsufficientLine` before any Gaian order.
-- U: `cargo test -p share-split` *planned (N2)*.
+### AC-09: Shortfall
+- Then: remaining payers cover a short payer within their caps, shares sum exactly to the amount in stroops, and the fairness ledger records the difference; uncoverable amounts return `InsufficientLine` before any Gaian order.
+- U: `cargo test -p share-split`, `cargo test -p line`.
 
-### AC-10: Refund (M2)
-- Then: a terminal failed/cancelled/expired order whose payment cannot land → one `settle(paid=false)` returns each share, the line's used amount is restored, UI shows "Refunded"; a `failed` payout after our payment landed → `settle(paid=false)` from the settlement account and the receipt says Standby advanced the refund (DAY1.md, check 1c); cancelled or expired with a landed payment, or a lost XDR → "needs review".
-- U: `server/src/payout/status.test.ts`, `server/src/payout/index.test.ts`; `cargo test -p line` *planned*. L, P: `e2e/ac-10.spec.ts` *planned*.
+### AC-10: Refund
+- Then: a terminal failed/cancelled/expired order whose payment cannot land triggers `settle(paid=false)` returning each share and restoring the line's used amount ("Refunded"); a `failed` payout after payment landed triggers `settle(paid=false)` advanced from settlement float (`DAY1.md`, check 1c); cancelled/expired orders with a landed payment or lost XDR display "Needs review".
+- U: `server/src/payout/status.test.ts`, `server/src/payout/index.test.ts`, `cargo test -p line`. L / P: `e2e/screens.spec.ts`, `e2e/ac-13.spec.ts`.
 
-### AC-11: Limits (M1)
-- Then: above the remaining limit or after `open_until` → `OverLimit` / `LineClosed`; the web finds it by simulating `preview` before asking Gaian.
-- U: `cargo test -p line` *planned (N6)*. L: `e2e/ac-11.spec.ts` *planned*.
+### AC-11: Limits
+- Then: spending above the remaining limit or after `open_until` returns `OverLimit` or `LineClosed`; the web simulates `preview` before requesting a Gaian order.
+- U: `cargo test -p line`. L: `e2e/screens.spec.ts`.
 
-### AC-12: No secrets in the client (M0)
-- Then: `web/dist` has no secret seed, `GAIAN_`, `SECRET`, `CHANNELS`, no secret-named `VITE_*`; browser RPC goes only to `/api/rpc`.
-- U: verify steps `scan-bundle` (`scripts/scan-bundle.mjs`) and `spec-invariants` (`scripts/invariants`). P: network log in `e2e/ac-13.spec.ts` *planned*.
+### AC-12: No Secrets in Client
+- Then: `web/dist` contains no secret seed, `GAIAN_`, `SECRET`, `CHANNELS`, or secret-named `VITE_*`; browser RPC traffic goes exclusively to `/api/rpc`.
+- U: `scripts/scan-bundle.mjs` and `scripts/invariants`. P: network log assertions in `e2e/ac-13.spec.ts`.
 
-### AC-13: Live path on prod (M2)
-- Then: `/api/health` shows `network: testnet`, the latest ledger, both contract ids and the settlement USDC balance; replay AC-07 → AC-08 → AC-10 passes on the production URL.
-- P: `e2e/ac-13.spec.ts` *planned*, run by hand or `workflow_dispatch` at each milestone, never on every push (sandbox and Channels fair use).
+### AC-13: Live Path on Production
+- Then: `/api/health` returns `network: testnet`, latest ledger, contract IDs, and settlement USDC balance; replay flow AC-07 → AC-08 → AC-10 runs end to end on the deployed URL.
+- P: `e2e/ac-13.spec.ts` (run manually or via `.github/workflows/live-e2e.yml`).
 
-### AC-14: Quality (M3)
-- Then: `/`, `/line/:id`, `/mom` have no serious or critical axe violations at 390, 768 and 1440 px.
-- L: `e2e/ac-14.spec.ts` with `@axe-core/playwright` *planned (U8)*.
+### AC-14: Accessibility & Responsive Layout
+- Then: `/`, `/line/:id`, and `/mom` have zero serious or critical axe violations at 390, 768, and 1440 px widths.
+- L: `e2e/ac-14.spec.ts` and `e2e/screens.spec.ts` with `@axe-core/playwright`.

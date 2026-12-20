@@ -10,8 +10,8 @@ fn ttls(t: &T) -> [u32; 2] {
     })
 }
 
-/// A call one ledger after a write must not extend anything, or the execution pays a
-/// TTL fee the simulation (at the previous ledger) never priced.
+/// A call one ledger after a write must not extend anything, or execution pays a TTL fee
+/// that simulation at the previous ledger did not price.
 #[test]
 fn write_next_ledger_changes_no_ttl() {
     let t = unlocked();

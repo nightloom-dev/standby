@@ -1,6 +1,6 @@
-// The home on this device without ZK (ADR-0005): nothing about it goes on-chain (INV-8), `unlock`
-// rests on the watchers' quorum and ignores its proof argument. The radius check here is a hint.
-// Distance is checked locally on-device until packages/zone-proof adds Groth16 verification.
+// Device-local home check in quorum-only mode (ADR-0005): coordinates stay off-chain (INV-8)
+// and `unlock` relies on the watcher quorum. The radius check here is a client-side hint until
+// `packages/zone-proof` adds Groth16 verification.
 import { Buffer } from "buffer";
 import type { Home, Ports } from "./ports.ts";
 

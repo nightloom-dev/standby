@@ -3,11 +3,11 @@ use soroban_sdk::{Address, Env, Symbol};
 
 /// 30 days of ledgers (5 s each).
 pub(crate) const TTL: u32 = 30 * 17_280;
-/// Extend past the threshold. With threshold == extend_to an entry written in
-/// ledger L is not extended by a simulation at L but is by the execution at L+1, which then pays a
-/// TTL write fee the simulation never priced. 31 days; testnet max_entry_ttl is 3110400.
-// Note: once per day per entry the threshold crossing can still fall between the simulation and
-// the execution (one-ledger window); a retry re-simulates.
+/// Extend past the threshold so an entry written in ledger L is not skipped by a simulation at L
+/// and then extended at L+1 (which would incur an unpriced TTL write fee). 31 days; testnet
+/// max_entry_ttl is 3,110,400.
+// Note: once per day per entry the threshold crossing can still fall between simulation and
+// execution (one-ledger window); a retry re-simulates cleanly.
 pub(crate) const TTL_EXTEND_TO: u32 = TTL + 17_280;
 pub(crate) const RATE_MAX_AGE_S: u64 = 900;
 pub(crate) const PRICE_SCALE: i128 = 100_000_000_000_000;

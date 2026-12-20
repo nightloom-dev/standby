@@ -6,10 +6,10 @@ use soroban_sdk::{
 
 /// 30 days of ledgers (5 s each).
 const TTL: u32 = 30 * 17_280;
-/// Extend past the threshold, so a simulation and the execution one ledger
-/// later see the same TTL work (see contracts/line/src/store.rs).
-// Note: once per day per entry the threshold crossing can still fall between the simulation and
-// the execution (one-ledger window); a retry re-simulates.
+/// Extend past the threshold so simulation and execution one ledger later perform the same TTL
+/// work (see contracts/line/src/store.rs).
+// Note: once per day per entry the threshold crossing can still fall between simulation and
+// execution (one-ledger window); a retry re-simulates cleanly.
 const TTL_EXTEND_TO: u32 = TTL + 17_280;
 
 #[contracttype]
