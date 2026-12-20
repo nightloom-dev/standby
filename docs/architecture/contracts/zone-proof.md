@@ -134,6 +134,8 @@ export function proveZone(home: Home, publicInputs: readonly bigint[], files: Pr
 
 ## 7. Fallback without ZK
 
+**Not applied.** The cut applied on 2026-12-20 (ADR-0005) checks no zone at all: `unlock` opens on the watcher quorum and the line's rule, with a zero commitment and a zero proof. This section stays the plan for a zone check without ZK.
+
 This section applies only if SPEC §9 cut 1 fires (TASKS.md "Cuts"). Sections 1, 3, 4 and 6 are then dropped together with `circuits/` and `packages/zone-proof`. **The `zone-check` entry point `check` keeps its signature, and the `line` interface in line.md does not change.**
 
 The home becomes a public cell of a 0.5° × 0.5° grid.

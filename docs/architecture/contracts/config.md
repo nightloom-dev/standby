@@ -39,7 +39,7 @@ Rules:
 - The addresses given to the constructors must equal this file: `line` gets `usdcSac`, `quakeRegistry`, `reflectorFx`, `settlement`; `quake-registry` gets `watchers`.
 - The public keys of `SETTLEMENT_SECRET`, `WATCHER_USGS_SECRET` and `WATCHER_EMSC_SECRET` must equal `settlement`, `watchers.usgs` and `watchers.emsc`. The server checks this at start and refuses to sign otherwise.
 - The settlement account holds a USDC trustline and testnet XLM for fees. `scripts/seed` sets both up.
-- A new `line` or `quakeRegistry` id means new bindings: run `scripts/bindings` in the same PR.
+- The bindings carry no ids: a new `line` or `quakeRegistry` id changes only this file. A change to a contract's interface means new bindings: run `scripts/bindings` in the same PR (ADR-0005).
 - Not in this file: the network passphrase (the testnet constant of SPEC INV-1, a code constant) and the RPC URL (`/api/rpc` for the web, `STELLAR_RPC_URL` for the server).
 
 ## 2. Server environment
@@ -61,7 +61,7 @@ Read only by `server/` (and by `e2e/` and `scripts/` where noted). Never by the 
 | `TICK_TOKEN` | yes | Random string. `POST /api/watch/tick` accepts only `Authorization: Bearer` with this value. | Owner; also stored as a GitHub Actions secret for `watch.yml` |
 | `ALLOWED_ORIGIN` | no | The one origin whose `POST` requests the server accepts. Unset on Vercel, it is `https://` + the system variable `VERCEL_PROJECT_PRODUCTION_URL` (the production domain); the dev runner sets the Vite origin. | `unwinned` sets it |
 | `DEPLOY_SECRET` | yes | `scripts/` only, never the server: secret seed of the deployer, the `admin` of both contracts. `scripts/deploy-contracts` signs with it. | `naezo` (N7), only on his machine; not in Vercel (ADR-0004) |
-| `DEMO_PAYER_SECRETS` | yes | Stretch only: secret seeds of the demo payers for `/api/demo/family`, comma-separated. Not set while the stretch is dropped. | `naezo` (N7); through the owner |
+| `DEMO_PAYER_SECRETS` | yes | Secret seeds of the demo payers, comma-separated. `scripts/seed` uses them (the three payers of the M1 demo); `/api/demo/family` only if the stretch returns (ADR-0005). | `naezo` (N7); through the owner |
 
 Rules:
 
