@@ -47,7 +47,7 @@ Contract ids come from `deployments/testnet.json`; nothing else is needed to tal
   - The Philippines received $41.6 billion in personal remittances in 2025, 8.5% of its GDP ([World Bank, WDI](https://data.worldbank.org/indicator/BX.TRF.PWKR.CD.DT?locations=PH)).
   - After a disaster, extra remittances keep arriving for up to nine months and peak around the fourth month ([Vismara et al., 2025, preprint](https://arxiv.org/abs/2512.16373)). The first days, when a family needs medicine and repairs, get the least.
   - USGS recorded 702 earthquakes of magnitude 5 or more in and around the Philippines from 2016 to 2025, about 70 a year ([USGS catalogue count](https://earthquake.usgs.gov/fdsnws/event/1/count?starttime=2016-01-01&endtime=2026-01-01&minlatitude=4.5&maxlatitude=21.5&minlongitude=116&maxlongitude=127&minmagnitude=5)).
-- **A working transaction end to end.** TX_LINKS
+- **A working transaction end to end.** From the recorded live run on production (20 Dec 2026): mom's [spend](https://stellar.expert/explorer/testnet/tx/ee84cf2ef6be927bf750c14f9dad6d0107e0d98815bd3a0765b69dd3d9f5abce) draws 1.8086311 USDC from three siblings in one transaction (three transfers), and the settlement account's [payment to Gaian](https://stellar.expert/explorer/testnet/tx/1948e0184d1745aaef02c9ca53e7fd4934728363578385c2424e5b34ab81d6d5) follows ten seconds later. Gaian's sandbox accepted the payment and left the QR Ph order "processing", so the last step, the settle that marks the spend Paid, did not run in that session (see Honest notes).
 - **Revenue hypothesis.** Free for families. 0.5% of each payout. Later: NGOs pre-arrange disaster cash for many recipients on the same contract.
 - **First user.** None yet. The first families we plan to ask are our own contacts with relatives in the Philippines.
 
@@ -57,13 +57,14 @@ Contract ids come from `deployments/testnet.json`; nothing else is needed to tal
 - We run both watchers in the demo. EMSC sometimes republishes a USGS event (field `auth: "NEIC"`), so the two feeds are not always independent.
 - `unlock` does not check a zero-knowledge proof today: the registry quorum and the line's rule open it. The zone proof is in the Roadmap.
 - A **REPLAY** label on screen marks a real past event replayed on testnet, not a live one.
-- The live run pays a synthetic QR Ph merchant (a P2M QR built to the QR Ph spec) in Gaian's sandbox: the quote is in PHP. Gaian's sandbox pays no real merchant.
+- The live run pays a synthetic QR Ph merchant (a P2M QR built to the QR Ph spec) in Gaian's sandbox: the quote is in PHP. Gaian's sandbox pays no real merchant, and its QR Ph orders stay "processing": our recorded run stops there. The settle needs the page that placed the order to poll Gaian until it completes; a server-side poller for that is on the Roadmap.
 - Refunds after a failed payout come from the settlement account's float: Gaian keeps the USDC after a failed payout (Day-1 check 1c).
 
 ## Roadmap
 
 - Zone proof: a Groth16 proof (BN254 host functions) that mom's home is within the radius, so `unlock` checks it on-chain without the coordinates.
 - Watchers run by independent parties, more feeds than two.
+- A server-side poller that settles a spend once Gaian completes its order, so the payout finishes even if the page that placed it is closed.
 - More corridors from Gaian's markets, and other disaster types.
 - NGO mode: one pool, many recipients, the same contract.
 
