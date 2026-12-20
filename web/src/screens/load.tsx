@@ -85,7 +85,7 @@ const TEXT: Partial<Record<PortErrorCode, { title: string; body: string }>> = {
   },
   UNAVAILABLE: {
     title: "Not wired into this build yet",
-    body: "This needs the contract bindings, the passkey wallet or the prover, which are not in the app yet. Nothing is shown rather than something made up.",
+    body: "This needs the contract bindings, or the passkey wallet, which are not in the app yet. Nothing is shown rather than something made up.",
   },
   CANCELLED: { title: "The passkey prompt was closed", body: "Nothing was signed. Try again when you are ready." },
   NO_WALLET: {
@@ -98,7 +98,7 @@ const TEXT: Partial<Record<PortErrorCode, { title: string; body: string }>> = {
   },
   QR_INVALID: { title: "That QR is not a merchant code", body: "Scan the merchant's QR Ph code again, or paste its text." },
   USER_NOT_ELIGIBLE: { title: "Gaian cannot pay this out", body: "The payout account is not cleared for this market yet." },
-  LineClosed: { title: "The line is closed", body: "It opens again when a confirmed quake near home is proven." },
+  LineClosed: { title: "The line is closed", body: "It opens again when the quake watchers confirm a quake near home." },
   OverLimit: { title: "More than the line has left", body: "Try a smaller amount: the line's limit counts every payment so far." },
   InsufficientLine: {
     title: "The family cannot cover this amount",
@@ -111,13 +111,13 @@ const TEXT: Partial<Record<PortErrorCode, { title: string; body: string }>> = {
   BelowMagnitude: { title: "The quake is weaker than the rule", body: "This line opens on stronger events only." },
   BeforeSince: { title: "The quake is older than the line counts", body: "The rule counts events from a later date." },
   TooOld: { title: "The quake is too old", body: "A line opens only on events of the last seven days." },
-  BadProof: { title: "The proof did not verify", body: "The contract refused it. Nothing was opened." },
-  OUT_OF_ZONE: { title: "Home is outside the radius", body: "The quake is too far from home, so nothing was proved or sent." },
+  BadProof: { title: "The contract refused to open the line", body: "Nothing was opened. Try again." },
+  OUT_OF_ZONE: { title: "Home is outside the radius", body: "The quake is too far from home, so nothing was sent." },
   COMMITMENT_MISMATCH: {
     title: "This phone's home is not the line's home",
     body: "Link this phone's home to the line, then try again.",
   },
-  PROVER_FAILED: { title: "The proof could not be made", body: "The prover stopped on this device. Try again." },
+  PROVER_FAILED: { title: "The home check failed", body: "It stopped on this device. Try again." },
   SPEND_MISMATCH: {
     title: "The server could not match the spend to this order",
     body: "The server signed nothing, so nothing reached the merchant. A spend transaction that failed moved no money. One that went through stays held: it is refunded once Gaian closes the order and Gaian's transaction has expired, but if that transaction fails our checks, a person reviews it with Gaian. The family line shows which.",

@@ -24,7 +24,7 @@ import { checkPaymentXdr } from "./xdr.ts";
 export { chainNotDeployed } from "./chain.ts";
 export type { ChainPort, ChainShare, PreviewError, SpendStatus, SpentEvent, TransactionEvents, TransferEvent } from "./chain.ts";
 export type { GaianPort, PayoutDeps } from "./deps.ts";
-export { createSettlementSigner, type SettlementSigner } from "./settlement.ts";
+export { createSettlementSigner, type SettlementSigner, type SettlementKey } from "./settlement.ts";
 export { createPaymentRpc, type PaymentRpc } from "./submit.ts";
 
 export type Payout = {
