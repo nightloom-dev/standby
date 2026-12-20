@@ -3,9 +3,21 @@
 /** How far an event got: one feed, both feeds agreeing, or confirmed by the registry. */
 export type QuakeStatus = "usgs" | "both" | "confirmed";
 
-export type MapQuake = { id: string; lat: number; lon: number; mag: number; status: QuakeStatus };
+export type MapQuake = {
+  id: string;
+  lat: number;
+  lon: number;
+  mag: number;
+  status: QuakeStatus;
+  /** A label card beside the marker, for the few events worth naming on the map. */
+  tag?: { title: string; note: string };
+};
 
-/** Mom's home and the radius around it. Only her own screen passes it (SPEC §12). */
+/**
+ * A circle on the map, with a pin at its centre. On mom's screen: her home and its radius. On the line
+ * screen: the epicentre that opened the line and the rule's radius, home somewhere inside, the pin hidden.
+ * Home itself is drawn on mom's own screen only (SPEC §12).
+ */
 export type Zone = { lat: number; lon: number; radiusKm: number };
 
 export type QuakeMapProps = {
@@ -15,4 +27,6 @@ export type QuakeMapProps = {
   zone?: Zone | null;
   /** A tap that is not on a quake: mom picking her home. */
   onPick?: (lat: number, lon: number) => void;
+  /** Draw the status legend under the map; false when the screen shows `MapLegend` itself. */
+  legend?: boolean;
 };

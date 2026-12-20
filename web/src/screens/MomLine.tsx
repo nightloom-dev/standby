@@ -1,5 +1,5 @@
 // Mom's line once it is set up: on standby, a confirmed quake near home that can open it,
-// or open with what the family can pay. The unlock is the seismograph's moment.
+// or open with what the family can pay.
 import type { RateResponse } from "@standby/api";
 import { Activity, LockOpen, MapPin, Moon, QrCode } from "lucide-react";
 import { useState } from "react";
@@ -15,7 +15,6 @@ import {
   type StepState,
   Steps,
   StepTitle,
-  Trace,
   useToast,
 } from "../ui/index.ts";
 import { FeedChips } from "./FeedList.tsx";
@@ -120,17 +119,12 @@ export function OpenCard({
   const latest = data.unlocks[0];
   return (
     <Card className="step step--open">
-      <Trace
-        tall
-        live
-        spikes={[{ id: "open", at: 0.68, size: 0.95, strong: true }]}
-        label={`The line opened ${latest ? formatRelative(latest.unlock.timeMs, now) : ""} and is open now.`}
-      />
       <StepTitle>Ready to pay</StepTitle>
       <p className="mom-open__figure num">{inFiat(can, rate)}</p>
       <p className="muted">
         from {payerNames(data)} · {formatUsdc(can)} USDC · open for {formatSpan(openUntilMs - now)} more, until{" "}
         {formatMoment(openUntilMs)}
+        {latest ? `, opened ${formatRelative(latest.unlock.timeMs, now)}` : ""}
       </p>
       {latest?.quake && isReplay(latest.quake, data.line) ? <ReplayLabel quake={latest.quake} /> : null}
       <div className="step__actions">
@@ -148,7 +142,6 @@ export function StandbyCard({ data, onChangeHome }: { data: LineData; onChangeHo
   const latest = data.unlocks[0];
   return (
     <Card className="step">
-      <Trace label="The line is on standby: the trace is flat." />
       <span className="step__icon" aria-hidden="true">
         <Moon size={22} />
       </span>

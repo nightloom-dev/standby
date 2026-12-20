@@ -1,36 +1,19 @@
-// `/line/:id`: what a sibling sees. The summary bar on top (limit, used, standby or open until),
-// the rule, then payers with the fairness ledger, spends with receipts, and the unlock history.
+// `/line/:id`: what a sibling sees. On the left, the map of what the chain knows about home; on the
+// right, the console: the summary, the rule, the payers, the fairness ledger and the on-chain activity.
 import type { Health } from "@standby/api";
 import { LockOpen, Moon, Unplug, UserPlus } from "lucide-react";
 import type { ReactNode } from "react";
 import { formatPercent, formatUnits, formatUsdc, fraction } from "../amounts/index.ts";
+import { type MapQuake, QuakeMap } from "../map/index.tsx";
 import { usePorts } from "../ports.ts";
 import { AddressLink, shortId } from "../receipts/index.tsx";
 import { Link, useRouter } from "../router/index.tsx";
-import {
-  Busy,
-  buttonClass,
-  Card,
-  EmptyState,
-  formatDate,
-  formatMoment,
-  formatSpan,
-  Skeleton,
-  type Spike,
-  Stat,
-  SummaryBar,
-  TabPanel,
-  Tabs,
-  Trace,
-  useNow,
-} from "../ui/index.ts";
-import { SpendsPanel, UnlocksPanel } from "./LineActivity.tsx";
-import { PayersPanel } from "./LinePayers.tsx";
+import { Busy, buttonClass, EmptyState, formatDate, formatMoment, formatSpan, Skeleton, useNow } from "../ui/index.ts";
+import { Activity, type ActivityTab, degrees } from "./LineActivity.tsx";
+import { Ledger, Payers } from "./LinePayers.tsx";
 import { type LineData, loadLine, spendable } from "./line-data.ts";
 import { type Loaded, LoadError, useLoad } from "./load.tsx";
 import "./line.css";
-
-type Tab = "payers" | "spends" | "unlocks";
 
 function Frame({ lineId, tail, lede, children }: { lineId: number; tail: string; lede?: ReactNode; children: ReactNode }) {
   return (
@@ -66,131 +49,165 @@ function Rule({ data }: { data: LineData }) {
     ["Created", formatMoment(createdMs)],
   ];
   return (
-    <Card tight>
-      <dl className="rule" aria-label="The rule of this line">
-        {items.map(([label, value]) => (
-          <div key={label}>
-            <dt className="label">{label}</dt>
-            <dd>{value}</dd>
-          </div>
-        ))}
-      </dl>
-    </Card>
+    <dl className="rule" aria-label="The rule of this line">
+      {items.map(([label, value]) => (
+        <div key={label}>
+          <dt className="label">{label}</dt>
+          <dd>{value}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
+
+/**
+ * The chain never learns where home is: only that it lies within the rule's radius of the quake
+ * that opened the line. So the map draws that circle around the epicentre, never a home pin.
+ */
+function HomeMap({ data }: { data: LineData }) {
+  const { line, unlocks } = data;
+  const quakes: MapQuake[] = unlocks.flatMap(({ quake }) =>
+    quake === null
+      ? []
+      : [{ id: quake.quakeId, lat: quake.latE6 / 1e6, lon: quake.lonE6 / 1e6, mag: quake.magX10 / 10, status: "confirmed" }],
+  );
+  const latest = unlocks.find(({ quake }) => quake !== null)?.quake ?? null;
+  const radiusKm = line.rule.radiusKm;
+  return (
+    <aside className="line__map" aria-labelledby="knows-title">
+      <QuakeMap
+        quakes={quakes}
+        selectedId={null}
+        onSelect={() => undefined}
+        zone={latest === null ? null : { lat: latest.latE6 / 1e6, lon: latest.lonE6 / 1e6, radiusKm }}
+        legend={false}
+      />
+      <div className="card line__knows">
+        <h2 className="card__title" id="knows-title">
+          What the chain knows about home
+        </h2>
+        <p className="muted">
+          {latest === null
+            ? `Only a commitment. When a confirmed quake opens the line, mom’s phone proves home lies within ${radiusKm} km of its epicentre, and that circle shows here.`
+            : `Only that it lies inside this ${radiusKm} km circle: mom’s phone proved it when the line opened. Home is somewhere in here.`}{" "}
+          The address never leaves her phone.
+        </p>
+        <dl>
+          <div>
+            <dt className="label">Home, committed</dt>
+            <dd className="mono">{line.home === null ? "not set yet" : shortId(line.home)}</dd>
+          </div>
+          {latest === null ? null : (
+            <>
+              <div>
+                <dt className="label">Epicentre</dt>
+                <dd className="mono">
+                  {degrees(latest.latE6, "N", "S")} {degrees(latest.lonE6, "E", "W")}
+                </dd>
+              </div>
+              <div>
+                <dt className="label">Depth</dt>
+                <dd className="mono">{formatUnits(latest.depthM, 3, { min: 0, max: 0 })} km</dd>
+              </div>
+            </>
+          )}
+        </dl>
+      </div>
+    </aside>
+  );
+}
+
+const TABS: readonly ActivityTab[] = ["all", "spends", "unlocks"];
 
 function Body({ lineId, data }: { lineId: number; data: LineData }) {
   const now = useNow();
   const { query, setQuery, href } = useRouter();
-  const { line, payers, spends, unlocks, names } = data;
+  const { line, names } = data;
 
   const openUntilMs = line.openUntil * 1000;
   const open = openUntilMs > now;
-  const tab: Tab = (["payers", "spends", "unlocks"] as const).find((name) => name === query.get("tab")) ?? "payers";
-
-  // The trace runs from the line's creation to now; each unlock is a burst on it.
-  const life = Math.max(1, now - line.createdMs);
-  const spikes: Spike[] = unlocks.map(({ unlock }) => {
-    const stillOpen = unlock.openUntil * 1000 > now;
-    return {
-      id: unlock.txHash,
-      at: (unlock.timeMs - line.createdMs) / life,
-      // The burst that holds the line open stands tall; earlier ones are history.
-      size: stillOpen ? 1 : 0.4,
-      strong: stillOpen,
-    };
-  });
+  const tab = TABS.find((name) => name === query.get("tab")) ?? "all";
 
   return (
-    <Frame
-      lineId={lineId}
-      tail={open ? `open for ${formatSpan(openUntilMs - now)}.` : "on standby."}
-      lede={
-        <>
-          A standing credit line for <AddressLink address={line.recipient} names={names} />. Nothing leaves the
-          payers&rsquo; wallets until a confirmed quake near home opens it.
-        </>
-      }
-    >
-      <SummaryBar
-        label="The line at a glance"
-        trace={
-          <Trace
-            spikes={spikes}
-            live={open}
-            label={
-              open
-                ? `The line is open until ${formatMoment(openUntilMs)}.`
-                : `The line is on standby. It has been unlocked ${unlocks.length} times.`
-            }
-          />
-        }
-      >
-        <Stat label="Limit" value={formatUsdc(line.limit)} unit="USDC" note="for the whole life of the line" />
-        <Stat
-          label="Used"
-          value={formatUsdc(line.used)}
-          unit="USDC"
-          note={
-            <>
+    <div className="screen--bleed line">
+      <div className="line__console">
+        <header className="line__head">
+          <div className="line__intro">
+            {/* The words read "Line #9, open for 45 h." to a screen reader and to the tests. */}
+            <h1 className="line__title">
+              Line #{lineId}
+              <span className="sr-only">, </span>
+              <span className={open ? "line__badge line__badge--open" : "line__badge"}>
+                {open ? <LockOpen size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}
+                <span>
+                  {open ? `open for ${formatSpan(openUntilMs - now)}` : "on standby"}
+                  <span className="sr-only">.</span>
+                </span>
+              </span>
+            </h1>
+            <p className="line__lede">
+              A standing credit line for <AddressLink address={line.recipient} names={names} />. Nothing leaves the
+              payers&rsquo; wallets until a confirmed quake near home opens it.
+            </p>
+          </div>
+          <Link className={buttonClass("default", true)} href={href({ name: "join", lineId })}>
+            <UserPlus size={14} aria-hidden="true" />
+            Join this line
+          </Link>
+        </header>
+
+        <dl className="line__sum" aria-label="The line at a glance">
+          <div>
+            <dt className="label">Limit</dt>
+            <dd>
+              <span className="line__figure num">
+                {formatUsdc(line.limit)}
+                <small>USDC</small>
+              </span>
+              <span className="line__note">for the whole life of the line</span>
+            </dd>
+          </div>
+          <div>
+            <dt className="label">Used</dt>
+            <dd>
+              <span className="line__figure num">
+                {formatUsdc(line.used)}
+                <small>USDC</small>
+              </span>
               <span className="meter" aria-hidden="true">
                 <span style={{ width: `${fraction(line.used, line.limit) * 100}%` }} />
               </span>
-              {formatPercent(line.used, line.limit)}% of the limit
-            </>
-          }
-        />
-        <Stat
-          label="Available"
-          value={formatUsdc(spendable(data))}
-          unit="USDC"
-          note={open ? "the payers can cover now" : "locked until an event"}
-        />
-        <Stat
-          label="State"
-          value={
-            open ? (
-              <span className="line__state line__state--open">
-                <LockOpen size={20} aria-hidden="true" />
-                Open
+              <span className="line__note">{formatPercent(line.used, line.limit)}% of the limit</span>
+            </dd>
+          </div>
+          <div>
+            <dt className="label">Available</dt>
+            <dd>
+              <span className="line__figure num">
+                {formatUsdc(spendable(data))}
+                <small>USDC</small>
               </span>
-            ) : (
-              <span className="line__state">
-                <Moon size={20} aria-hidden="true" />
-                Standby
+              <span className="line__note">{open ? "the payers can cover now" : "locked until an event"}</span>
+            </dd>
+          </div>
+          <div className={open ? "line__sum-open" : undefined}>
+            <dt className="label">State</dt>
+            <dd>
+              <span className="line__figure">{open ? "Open" : "Standby"}</span>
+              <span className="line__note">
+                {open ? `until ${formatMoment(openUntilMs)}` : "opens on a confirmed quake near home"}
               </span>
-            )
-          }
-          note={open ? `until ${formatMoment(openUntilMs)}` : "opens on a confirmed quake near home"}
-        />
-      </SummaryBar>
+            </dd>
+          </div>
+        </dl>
 
-      <Rule data={data} />
-
-      <div className="line__tabs">
-        <Tabs<Tab>
-          name="line"
-          label="Sections of the line"
-          value={tab}
-          onChange={(value) => setQuery({ tab: value === "payers" ? null : value })}
-          items={[
-            { value: "payers", label: "Payers", count: payers.length },
-            { value: "spends", label: "Spends", count: spends.length },
-            { value: "unlocks", label: "Unlocks", count: unlocks.length },
-          ]}
-        />
-        <Link className={buttonClass("default", true)} href={href({ name: "join", lineId })}>
-          <UserPlus size={14} aria-hidden="true" />
-          Join this line
-        </Link>
+        <Rule data={data} />
+        <Payers data={data} now={now} />
+        <Ledger data={data} />
+        <Activity data={data} now={now} tab={tab} onTab={(value) => setQuery({ tab: value === "all" ? null : value })} />
       </div>
-
-      <TabPanel name="line" value={tab}>
-        {tab === "payers" ? <PayersPanel data={data} now={now} /> : null}
-        {tab === "spends" ? <SpendsPanel data={data} now={now} /> : null}
-        {tab === "unlocks" ? <UnlocksPanel data={data} now={now} /> : null}
-      </TabPanel>
-    </Frame>
+      <HomeMap data={data} />
+    </div>
   );
 }
 

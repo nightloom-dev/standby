@@ -7,7 +7,7 @@ export function PayTrail({ payment }: { payment: Payment }) {
   const { order, status } = payment;
   return (
     <section className="card trail" aria-label="This payment on testnet" aria-live="polite">
-      <h2 className="label">This payment on testnet</h2>
+      <h2>This payment so far</h2>
       <dl className="receipt__rows">
         <div className="receipt__row">
           <dt>Gaian order</dt>

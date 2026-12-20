@@ -1,12 +1,15 @@
-// The event list of the feed. A card says what the SPEC's card says: "M4.9 · 14 km W of
+// The event list of the feed. A row says what the SPEC's card says: "M4.9 · 14 km W of
 // Sarangani · USGS ✓ EMSC ✓ on-chain ✓". Opened, it shows both readings as the feeds sent them.
+// Events confirmed on-chain are pinned in their own group on top and open until another is picked.
 import type { FeedQuake, FeedReading } from "@standby/api";
 import { ArrowUpRight, Check, ChevronDown, Clock, Minus } from "lucide-react";
 import { type MapQuake, type QuakeStatus, STATUS_LABEL } from "../map/index.tsx";
 import { TxLink } from "../receipts/index.tsx";
 import { Chip, formatClock, formatMoment, formatRelative } from "../ui/index.ts";
 
-/** The feed as map markers, placed by the USGS reading. */
+export const headline = (quake: FeedQuake): string => `M${quake.feeds.usgs.mag.toFixed(1)} · ${quake.feeds.usgs.place}`;
+
+/** The feed as map markers, placed by the USGS reading; a confirmed event is named beside its marker. */
 export function markersOf(feed: FeedQuake[]): MapQuake[] {
   return feed.map((quake) => ({
     id: quake.quakeId,
@@ -14,6 +17,9 @@ export function markersOf(feed: FeedQuake[]): MapQuake[] {
     lon: quake.feeds.usgs.lon,
     mag: quake.feeds.usgs.mag,
     status: statusOf(quake),
+    ...(quake.onchain.confirmed
+      ? { tag: { title: headline(quake), note: `confirmed on-chain · ${formatMoment(quake.feeds.usgs.timeMs)}` } }
+      : {}),
   }));
 }
 
@@ -65,7 +71,7 @@ export function FeedChips({ quake }: { quake: FeedQuake }) {
             On-chain
           </Chip>
         ) : quake.feeds.emsc ? (
-          <Chip tone="warn" icon={<Clock size={12} aria-hidden="true" />}>
+          <Chip tone="pend" icon={<Clock size={12} aria-hidden="true" />}>
             On-chain pending
           </Chip>
         ) : (
@@ -134,33 +140,54 @@ function Readings({ quake }: { quake: FeedQuake }) {
   );
 }
 
-export function FeedList({
-  quakes,
-  selectedId,
-  onSelect,
-  now,
-}: {
+type ListProps = {
   quakes: FeedQuake[];
   selectedId: string | null;
   onSelect: (id: string | null) => void;
   now: number;
-}) {
+};
+
+export function FeedList({ quakes, ...props }: ListProps) {
+  const confirmed = quakes.filter((quake) => quake.onchain.confirmed);
+  const rest = quakes.filter((quake) => !quake.onchain.confirmed);
+  return (
+    <>
+      {confirmed.length > 0 ? (
+        <>
+          <h2 className="quakes__group label">confirmed on-chain · {confirmed.length}</h2>
+          <Rows quakes={confirmed} {...props} />
+        </>
+      ) : null}
+      {rest.length > 0 ? (
+        <>
+          <h2 className="quakes__group label">
+            {confirmed.length > 0 ? "all other events" : "all events"}, newest first · {rest.length}
+          </h2>
+          <Rows quakes={rest} {...props} />
+        </>
+      ) : null}
+    </>
+  );
+}
+
+function Rows({ quakes, selectedId, onSelect, now }: ListProps) {
   return (
     <ol className="quakes">
       {quakes.map((quake) => {
         const { usgs } = quake.feeds;
         const status = statusOf(quake);
         const selected = quake.quakeId === selectedId;
+        const open = selected || (selectedId === null && status === "confirmed");
         return (
           <li
             key={quake.quakeId}
             id={`quake-${quake.quakeId}`}
-            className={selected ? "quake quake--selected" : "quake"}
+            className={`quake quake--${status}${selected ? " quake--selected" : ""}`}
           >
             <button
               type="button"
               className="quake__head"
-              aria-expanded={selected}
+              aria-expanded={open}
               aria-controls={`quake-${quake.quakeId}-details`}
               onClick={() => onSelect(selected ? null : quake.quakeId)}
             >
@@ -176,7 +203,7 @@ export function FeedList({
               <ChevronDown className="quake__chevron" size={18} aria-hidden="true" />
             </button>
             <FeedChips quake={quake} />
-            {selected ? <Readings quake={quake} /> : null}
+            {open ? <Readings quake={quake} /> : null}
           </li>
         );
       })}

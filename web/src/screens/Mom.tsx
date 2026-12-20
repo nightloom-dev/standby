@@ -1,13 +1,13 @@
 // `/mom`: mom's phone, mobile first. A passkey wallet, her home on this phone, then her line:
-// on standby, a confirmed quake near home, or open to pay a merchant QR. The map beside it is the
-// only one that ever draws her home.
-import { ArrowRight, LockOpen, Moon } from "lucide-react";
+// on standby, a confirmed quake near home, or open to pay a merchant QR. The map under her phone
+// is the only one that ever draws her home.
+import { ArrowRight, Fingerprint, LockOpen, Moon } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
 import { formatUnits, formatUsdc } from "../amounts/index.ts";
-import { QuakeMap } from "../map/index.tsx";
+import { MapLegend, QuakeMap } from "../map/index.tsx";
 import { usePorts, type Wallet } from "../ports.ts";
 import { Link, useRouter } from "../router/index.tsx";
-import { Busy, buttonClass, formatMoment, Skeleton, type Spike, Stat, SummaryBar, Trace, useNow } from "../ui/index.ts";
+import { Busy, buttonClass, formatMoment, Skeleton, Stat, SummaryBar, useNow } from "../ui/index.ts";
 import { LoadError, useLoad } from "./load.tsx";
 import { spendable } from "./line-data.ts";
 import { hex, loadMom, type MomData } from "./mom-data.ts";
@@ -49,7 +49,11 @@ function Waiting() {
   );
 }
 
-/** The line, set up: the summary bar, the state card or the pay flow, and her map. */
+/**
+ * The line, set up: her map fills the screen, with mom's phone over it on the left (the state
+ * card or the pay flow), the line at a glance top right and, while she pays, the payment's
+ * trail bottom right. Stacked on a phone: map, glance over it, phone, trail.
+ */
 function Ready({ mom, wallet, reload }: { mom: MomData & { line: NonNullable<MomData["line"]> }; wallet: Wallet; reload: () => void }) {
   const now = useNow();
   const { href } = useRouter();
@@ -77,14 +81,7 @@ function Ready({ mom, wallet, reload }: { mom: MomData & { line: NonNullable<Mom
   }
   const open = line.openUntil * 1000 > now;
   const can = spendable(data);
-  const life = Math.max(1, now - line.createdMs);
-  const spikes: Spike[] = data.unlocks.map(({ unlock }) => ({
-    id: unlock.txHash,
-    at: (unlock.timeMs - line.createdMs) / life,
-    size: unlock.openUntil * 1000 > now ? 1 : 0.4,
-    strong: unlock.openUntil * 1000 > now,
-  }));
-  if (mom.candidate) spikes.push({ id: "candidate", at: (mom.candidate.quake.timeMs - line.createdMs) / life, size: 0.8, strong: true });
+  const rule = `M${formatUnits(line.rule.minMagX10, 1, { min: 1, max: 1 })}+ within ${line.rule.radiusKm} km`;
 
   const title = paying ? (
     <>
@@ -105,25 +102,44 @@ function Ready({ mom, wallet, reload }: { mom: MomData & { line: NonNullable<Mom
   );
 
   return (
-    <Frame title={title} lede={`Line #${line.lineId} from ${data.payers.length} family members abroad. Home stays on this phone.`}>
-      <SummaryBar
-        label="Your line at a glance"
-        trace={<Trace spikes={spikes} live={open} label={open ? "The line is open." : "The line is on standby."} />}
-      >
-        <Stat label={open ? "Can pay now" : "Ready when it opens"} value={inFiat(can, mom.rate)} note={`${formatUsdc(can)} USDC from ${data.payers.length} payers`} />
+    <div className={paying ? "screen--bleed mom-stage mom-stage--paying" : "screen--bleed mom-stage"}>
+      <div className="mom-stage__map">
+        <QuakeMap
+          quakes={markers}
+          selectedId={mom.candidate?.feed.quakeId ?? null}
+          onSelect={() => undefined}
+          zone={mom.home ? { lat: mom.home.latE6 / 1e6, lon: mom.home.lonE6 / 1e6, radiusKm: line.rule.radiusKm } : null}
+          legend={false}
+        />
+      </div>
+      <div className="map__float mom-stage__legend">
+        <MapLegend zoneKm={mom.home ? line.rule.radiusKm : undefined} />
+      </div>
+      <SummaryBar label="Your line at a glance">
         <Stat
-          label="State"
+          label={`Line #${line.lineId}`}
           value={
-            <span className={open ? "line__state line__state--open" : "line__state"}>
-              {open ? <LockOpen size={20} aria-hidden="true" /> : <Moon size={20} aria-hidden="true" />}
+            <span className={open ? "mom-state mom-state--open" : "mom-state"}>
+              {open ? <LockOpen size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}
               {open ? "Open" : "Standby"}
             </span>
           }
-          note={open ? `until ${formatMoment(line.openUntil * 1000)}` : `M${formatUnits(line.rule.minMagX10, 1, { min: 1, max: 1 })}+ within ${line.rule.radiusKm} km`}
         />
+        {open ? <Stat label="Until" value={formatMoment(line.openUntil * 1000)} /> : <Stat label="Opens on" value={rule} />}
+        <Stat label={open ? "Can pay now" : "Ready when it opens"} value={inFiat(can, mom.rate)} note={`${formatUsdc(can)} USDC from ${data.payers.length} payers`} />
       </SummaryBar>
-      <div className="duo">
-        <div className="mom__main">
+      <section className="card mom-phone" aria-label="Mom's phone">
+        <header className="mom-phone__bar">
+          <span className="muted">
+            Line #{line.lineId} · from {data.payers.length} family members abroad
+          </span>
+          <span className="chip chip--ok">
+            <Fingerprint size={12} aria-hidden="true" />
+            Mom
+          </span>
+        </header>
+        <div className="mom-phone__body">
+          <h1 className="mom-phone__title">{title}</h1>
           {paying ? (
             <MomPay
               data={data}
@@ -143,27 +159,16 @@ function Ready({ mom, wallet, reload }: { mom: MomData & { line: NonNullable<Mom
             <StandbyCard data={data} onChangeHome={() => setEditingHome(true)} />
           )}
         </div>
-        <aside className="mom__side" aria-label="Home and nearby quakes">
-          {paying ? (
-            trail === null ? null : (
-              <PayTrail payment={trail} />
-            )
-          ) : (
-            <QuakeMap
-              quakes={markers}
-              selectedId={mom.candidate?.feed.quakeId ?? null}
-              onSelect={() => undefined}
-              zone={mom.home ? { lat: mom.home.latE6 / 1e6, lon: mom.home.lonE6 / 1e6, radiusKm: line.rule.radiusKm } : null}
-            />
-          )}
+        <footer className="mom-phone__foot">
           <SignedInAs wallet={wallet} names={data.names} />
           <Link className={buttonClass("ghost", true)} href={href({ name: "line", lineId: line.lineId })}>
             See the family line #{line.lineId}
             <ArrowRight size={14} aria-hidden="true" />
           </Link>
-        </aside>
-      </div>
-    </Frame>
+        </footer>
+      </section>
+      {paying && trail !== null ? <PayTrail payment={trail} /> : null}
+    </div>
   );
 }
 

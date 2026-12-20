@@ -71,10 +71,10 @@ export function AddressLink({ address, names = {} }: { address: string; names?: 
 }
 
 const SPEND_STATUS = {
-  pending: { tone: "warn", label: "Pending", Icon: Clock },
+  pending: { tone: "pend", label: "Pending", Icon: Clock },
   paid: { tone: "ok", label: "Paid", Icon: CircleCheck },
   refunded: { tone: "neutral", label: "Refunded", Icon: Undo2 },
-  review: { tone: "warn", label: "Needs review", Icon: Hand },
+  review: { tone: "pend", label: "Needs review", Icon: Hand },
 } as const;
 
 /**

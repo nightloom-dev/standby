@@ -3,11 +3,11 @@
   width: min(34rem, calc(100vw - 2rem));
   max-height: min(44rem, calc(100dvh - 2rem));
   padding: 0;
-  border: 1px solid var(--line-strong);
+  border: 0;
   border-radius: var(--radius-lg);
   background: var(--surface);
   color: var(--text);
-  box-shadow: 0 32px 80px -24px rgb(0 0 0 / 0.9);
+  box-shadow: var(--shadow-raised), 0 32px 80px -24px oklch(0.3 0.03 255 / 0.35);
   overflow: auto;
 }
 
@@ -16,8 +16,7 @@
 }
 
 .dialog::backdrop {
-  background: rgb(8 6 4 / 0.72);
-  backdrop-filter: blur(3px);
+  background: oklch(0.24 0.025 255 / 0.4);
 }
 
 .dialog__head {
@@ -66,10 +65,9 @@
   gap: var(--space-3);
   width: min(24rem, 100%);
   padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4);
-  border: 1px solid var(--line-strong);
   border-radius: var(--radius-md);
-  background: var(--raised);
-  box-shadow: 0 18px 40px -16px rgb(0 0 0 / 0.85);
+  background: var(--surface);
+  box-shadow: var(--shadow-raised);
   pointer-events: auto;
   animation: toast-in var(--base) var(--ease) both;
 }
@@ -80,7 +78,7 @@
 }
 
 .toast--accent .toast__icon {
-  color: var(--accent);
+  color: var(--accent-hi);
 }
 
 .toast--ok .toast__icon {
@@ -92,7 +90,7 @@
 }
 
 .toast__title {
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .toast__body {
