@@ -3,7 +3,6 @@
 A standing emergency line for families split across countries. Siblings abroad keep a permission, not a transfer: if a real earthquake hits near their mother's home, she can spend up to an agreed amount at once, drawn from all of their wallets in one Stellar transaction, at a local merchant QR. If nothing happens, the money never leaves their wallets.
 
 **Live demo (Stellar testnet):** https://standby-nu.vercel.app
-**Video:** VIDEO_LINK
 
 ## What does it do?
 
