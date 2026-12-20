@@ -1,9 +1,10 @@
-// `/`: the live feed. A map and a list of the same M4.5+ events, each marked by how far it got:
-// one feed, both feeds, confirmed on-chain. The selected event, and the days shown, live in the URL.
-import type { FeedQuake, Health } from "@standby/api";
+// `/`: the live feed, map first. A rail on the left with the tally and the M4.5+ events (the ones
+// confirmed on-chain pinned on top), the map on the right with the demo family's door and a strip of
+// the same events over the days shown. The selected event, and the days shown, live in the URL.
+import type { FeedQuake } from "@standby/api";
 import { ArrowRight, Inbox, RefreshCw } from "lucide-react";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { QuakeMap } from "../map/index.tsx";
+import { MapLegend, QuakeMap } from "../map/index.tsx";
 import { usePorts } from "../ports.ts";
 import { Link, useRouter } from "../router/index.tsx";
 import {
@@ -16,21 +17,19 @@ import {
   formatClock,
   Segments,
   Skeleton,
-  type Spike,
   Stat,
-  SummaryBar,
-  Trace,
   useNow,
   useToast,
 } from "../ui/index.ts";
-import { FeedList, markersOf } from "./FeedList.tsx";
-import { type Loaded, LoadError, useLoad } from "./load.tsx";
+import { FeedList, headline, markersOf, statusOf } from "./FeedList.tsx";
+import { LoadError, useLoad } from "./load.tsx";
 import "./feed.css";
 
 /** Line ids count from 1 (line.md §1); the seeded demo family is expected to be the first line. */
 export const DEMO_LINE_ID = 1;
 
-const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
 const REFRESH_MS = 60_000;
 const DAYS = [
   { value: "1", label: "24 hours" },
@@ -39,7 +38,8 @@ const DAYS = [
 ] as const;
 type Days = (typeof DAYS)[number]["value"];
 
-const headline = (quake: FeedQuake): string => `M${quake.feeds.usgs.mag.toFixed(1)} · ${quake.feeds.usgs.place}`;
+const DAY_OF_MONTH = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "numeric" });
+const DAY_AND_MONTH = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "numeric", month: "short" });
 
 /** The pinned demo line, and a way into any other line by its id. */
 function LineDoor() {
@@ -55,19 +55,16 @@ function LineDoor() {
 
   return (
     <Card className="door">
-      <div className="door__pinned">
-        <p className="label">Pinned</p>
-        <h2 className="card__title">Demo family</h2>
-        <p className="muted">Three siblings on three continents keep one line for their mother.</p>
-        <div className="door__actions">
-          <Link className={buttonClass("primary")} href={href({ name: "line", lineId: DEMO_LINE_ID })}>
-            Open the demo line
-            <ArrowRight size={16} aria-hidden="true" />
-          </Link>
-          <Link className={buttonClass("default")} href={href({ name: "mom" })}>
-            Try it as mom
-          </Link>
-        </div>
+      <h2 className="card__title">Demo family</h2>
+      <p className="door__text">Three siblings on three continents keep one line for their mother.</p>
+      <div className="door__actions">
+        <Link className={buttonClass("primary")} href={href({ name: "line", lineId: DEMO_LINE_ID })}>
+          Open line #{DEMO_LINE_ID}
+          <ArrowRight size={16} aria-hidden="true" />
+        </Link>
+        <Link className={buttonClass("default")} href={href({ name: "mom" })}>
+          Try it as mom
+        </Link>
       </div>
       <form className="door__form" onSubmit={open} noValidate>
         <Field
@@ -89,7 +86,66 @@ function LineDoor() {
   );
 }
 
-export function Feed({ health }: { health: Loaded<Health> }) {
+/** The marks under the strip: whole days for 3 and 7 days, every 6 hours for the last 24. */
+function axisOf(days: number, now: number): string[] {
+  const step = days === 1 ? 6 * HOUR_MS : DAY_MS;
+  const count = (days * DAY_MS) / step;
+  return Array.from({ length: count + 1 }, (_, index) => {
+    if (index === count) return "now";
+    const at = now - (count - index) * step;
+    if (days === 1) return `${(count - index) * 6} h ago`;
+    return index === 0 ? DAY_AND_MONTH.format(at) : DAY_OF_MONTH.format(at);
+  });
+}
+
+/** One tick per event along the days shown, newest right; height is magnitude, amber is confirmed. */
+function EventStrip({ quakes, days, span, now }: { quakes: FeedQuake[]; days: number; span: string; now: number }) {
+  const windowMs = days * DAY_MS;
+  const confirmed = quakes.filter((quake) => quake.onchain.confirmed).length;
+  return (
+    <div className="strip">
+      <div className="strip__top">
+        <MapLegend />
+        <span className="label">
+          {quakes.length} events over {span}, newest right
+        </span>
+      </div>
+      <svg
+        className="strip__ticks"
+        viewBox="0 0 1000 56"
+        preserveAspectRatio="none"
+        role="img"
+        aria-label={`${quakes.length} events over the last ${span}, ${confirmed} confirmed on-chain.`}
+      >
+        <line className="strip__base" x1="0" y1="55.5" x2="1000" y2="55.5" />
+        {quakes.map((quake) => {
+          const { mag, timeMs } = quake.feeds.usgs;
+          const x = Math.min(997, Math.max(3, (1 - (now - timeMs) / windowMs) * 1000));
+          const status = statusOf(quake);
+          const height = status === "confirmed" ? 52 : Math.min(50, 6 + (mag - 4.5) * 16);
+          const width = status === "confirmed" ? 6 : 2;
+          return (
+            <rect
+              key={quake.quakeId}
+              className={`strip__tick strip__tick--${status}`}
+              x={x - width / 2}
+              y={56 - height}
+              width={width}
+              height={height}
+            />
+          );
+        })}
+      </svg>
+      <div className="strip__axis" aria-hidden="true">
+        {axisOf(days, now).map((mark) => (
+          <span key={mark}>{mark}</span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function Feed() {
   const ports = usePorts();
   const { query, setQuery } = useRouter();
   const toast = useToast();
@@ -134,22 +190,15 @@ export function Feed({ health }: { health: Loaded<Health> }) {
 
   // Memoized: the map redraws its source whenever this array changes.
   const markers = useMemo(() => markersOf(quakes), [quakes]);
-  const windowMs = Number(days) * DAY_MS;
-  const spikes: Spike[] = quakes.map((quake) => ({
-    id: quake.quakeId,
-    at: 1 - (now - quake.feeds.usgs.timeMs) / windowMs,
-    size: (quake.feeds.usgs.mag - 4) / 4,
-    strong: quake.onchain.confirmed,
-  }));
   const matched = quakes.filter((quake) => quake.feeds.emsc).length;
   const confirmed = quakes.filter((quake) => quake.onchain.confirmed).length;
   const span = DAYS.find((option) => option.value === days)?.label ?? "";
   const count = (value: number) => (feed.state === "ready" ? value : <Skeleton width="2.5rem" />);
 
   return (
-    <div className="screen">
-      <header className="feed__head">
-        <div className="screen__title">
+    <div className="screen screen--bleed feed">
+      <div className="feed__rail">
+        <header className="feed__head">
           <h1 className="display">
             Real quakes, <em>confirmed on-chain.</em>
           </h1>
@@ -157,60 +206,32 @@ export function Feed({ health }: { health: Loaded<Health> }) {
             M4.5+ events from USGS and EMSC. When the two feeds agree, two watchers attest the event to a
             registry on Stellar testnet, and a family&rsquo;s line near it can open.
           </p>
-        </div>
-        <LineDoor />
-      </header>
+        </header>
 
-      <SummaryBar
-        label="The feed at a glance"
-        trace={
-          <Trace
-            spikes={spikes}
-            live={confirmed > 0}
-            label={`Seismograph of the last ${span}: ${quakes.length} events, ${confirmed} confirmed on-chain.`}
-          />
-        }
-      >
-        <Stat label="Events M4.5+" value={count(quakes.length)} note={`in the last ${span}`} />
-        <Stat label="Both feeds" value={count(matched)} note="USGS and EMSC agree" />
-        <Stat label="Confirmed" value={count(confirmed)} note="in the on-chain registry" />
-        <Stat
-          label="Latest ledger"
-          value={
-            health.state === "ready" ? (
-              health.data.latestLedger.toLocaleString("en")
-            ) : health.state === "loading" ? (
-              <Skeleton width="5rem" />
-            ) : (
-              "—"
-            )
-          }
-          note={health.state === "error" ? "The testnet RPC is out of reach" : "Stellar testnet"}
-        />
-      </SummaryBar>
+        <dl className="feed__tally" aria-label="The feed at a glance">
+          <Stat label="Events M4.5+" value={count(quakes.length)} />
+          <Stat label="Both feeds" value={count(matched)} />
+          <Stat label="Confirmed" value={count(confirmed)} />
+        </dl>
 
-      <div className="feed__bar">
-        <Segments items={[...DAYS]} value={days} onChange={(value) => setQuery({ days: value })} label="Period" />
-        <div className="feed__fresh">
-          {feed.state === "ready" ? <span className="faint">Updated {formatClock(feed.at, true)}</span> : null}
-          <Button small tone="ghost" onClick={reload} busy={feed.state === "ready" && feed.refreshing}>
-            <RefreshCw size={14} aria-hidden="true" />
-            Refresh
-          </Button>
+        <div className="feed__bar">
+          <Segments items={[...DAYS]} value={days} onChange={(value) => setQuery({ days: value })} label="Period" />
+          <div className="feed__fresh">
+            {feed.state === "ready" ? <span className="faint">Updated {formatClock(feed.at, true)}</span> : null}
+            <Button small tone="ghost" onClick={reload} busy={feed.state === "ready" && feed.refreshing}>
+              <RefreshCw size={14} aria-hidden="true" />
+              Refresh
+            </Button>
+          </div>
         </div>
-      </div>
 
-      <div className="feed__body">
-        <div className="feed__map">
-          <QuakeMap quakes={markers} selectedId={selectedId} onSelect={select} />
-        </div>
         <section className="feed__list" aria-label="Events">
           {feed.state === "loading" ? (
             <Busy label="Loading events">
               <ul className="quakes">
                 {[0, 1, 2, 3, 4].map((row) => (
                   <li key={row} className="quake">
-                    <Skeleton width="3.5rem" height="2.5rem" />
+                    <Skeleton width="3.25rem" height="2.125rem" />
                     <Skeleton width="70%" height="1.25rem" />
                   </li>
                 ))}
@@ -230,6 +251,14 @@ export function Feed({ health }: { health: Loaded<Health> }) {
             <FeedList quakes={quakes} selectedId={selectedId} onSelect={select} now={now} />
           )}
         </section>
+      </div>
+
+      <div className="feed__stage">
+        <div className="feed__map">
+          <QuakeMap quakes={markers} selectedId={selectedId} onSelect={select} legend={false} />
+          {feed.state === "ready" ? <EventStrip quakes={quakes} days={Number(days)} span={span} now={now} /> : null}
+        </div>
+        <LineDoor />
       </div>
     </div>
   );

@@ -12,7 +12,7 @@ export function Card({
   return <div {...props} className={classes} />;
 }
 
-export type ChipTone = "neutral" | "ok" | "warn" | "accent" | "off";
+export type ChipTone = "neutral" | "ok" | "pend" | "warn" | "accent" | "off";
 
 /** A status. Give it an icon: the tone alone must not carry the meaning. */
 export function Chip({ tone = "neutral", icon, children }: { tone?: ChipTone; icon?: ReactNode; children: ReactNode }) {

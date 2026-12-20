@@ -1,4 +1,4 @@
-// The quake map: MapLibre on the OpenFreeMap dark style. This entry is light; MapLibre itself
+// The quake map: MapLibre on the OpenFreeMap positron style, muted to the page. This entry is light; MapLibre itself
 // is a separate chunk that loads after the first paint. The map draws quakes, and on mom's own
 // screen only, her home and its radius: no other screen passes a zone.
 import { lazy, Suspense } from "react";
@@ -20,7 +20,28 @@ function StatusMark({ status }: { status: QuakeStatus }) {
   return <span className={`mark mark--${status}`} aria-hidden="true" />;
 }
 
-export function QuakeMap(props: QuakeMapProps) {
+/** What the marks mean. Under the map by default; a screen that floats it elsewhere passes `legend={false}`. */
+export function MapLegend({ zoneKm }: { zoneKm?: number | undefined }) {
+  return (
+    <ul className="map__legend">
+      {(["confirmed", "both", "usgs"] as const).map((status) => (
+        <li key={status}>
+          <StatusMark status={status} />
+          {STATUS_LABEL[status]}
+        </li>
+      ))}
+      {zoneKm === undefined ? null : (
+        <li>
+          <span className="mark mark--zone" aria-hidden="true" />
+          Home, {zoneKm} km around it
+        </li>
+      )}
+      <li className="faint">Size shows magnitude</li>
+    </ul>
+  );
+}
+
+export function QuakeMap({ legend = true, ...props }: QuakeMapProps) {
   return (
     <figure className="map">
       <div className="map__frame">
@@ -28,23 +49,11 @@ export function QuakeMap(props: QuakeMapProps) {
           <GlMap {...props} />
         </Suspense>
       </div>
-      <figcaption>
-        <ul className="map__legend">
-          {(["confirmed", "both", "usgs"] as const).map((status) => (
-            <li key={status}>
-              <StatusMark status={status} />
-              {STATUS_LABEL[status]}
-            </li>
-          ))}
-          {props.zone ? (
-            <li>
-              <span className="mark mark--zone" aria-hidden="true" />
-              Home, {props.zone.radiusKm} km around it
-            </li>
-          ) : null}
-          <li className="faint">Size shows magnitude</li>
-        </ul>
-      </figcaption>
+      {legend ? (
+        <figcaption>
+          <MapLegend zoneKm={props.zone?.radiusKm} />
+        </figcaption>
+      ) : null}
     </figure>
   );
 }

@@ -11,7 +11,6 @@
     "@standby/chain": "*",
     "@stellar/stellar-sdk": "17.5.0",
     "buffer": "^6.0.3",
-    "geist": "1.10.0",
     "lucide-react": "1.94.0",
     "maplibre-gl": "6.22.0",
     "react": "^19.3.1",

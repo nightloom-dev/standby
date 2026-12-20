@@ -48,12 +48,11 @@
 
 .trace__spike--strong {
   stroke: var(--accent);
-  stroke-width: 1.75;
-  filter: drop-shadow(0 0 5px rgb(255 107 26 / 0.55));
+  stroke-width: 2.5;
 }
 
 .trace--tall .trace__spike--strong {
-  stroke-width: 2.5;
+  stroke-width: 3.5;
 }
 
 .trace__pen {
@@ -69,10 +68,10 @@
 
 @keyframes pen-pulse {
   0% {
-    box-shadow: 0 0 0 0 rgb(255 107 26 / 0.55);
+    box-shadow: 0 0 0 0 oklch(0.79 0.15 72 / 0.6);
   }
   100% {
-    box-shadow: 0 0 0 0.5rem rgb(255 107 26 / 0);
+    box-shadow: 0 0 0 0.5rem oklch(0.79 0.15 72 / 0);
   }
 }
 

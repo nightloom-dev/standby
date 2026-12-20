@@ -46,19 +46,19 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--raised);
-  color: var(--accent-hi);
+  color: var(--muted);
 }
 
+/* A confirmed quake near home: the one card in amber. */
 .step--alert {
-  border-color: rgb(255 107 26 / 0.45);
-  background:
-    radial-gradient(28rem 12rem at 0% 0%, rgb(255 107 26 / 0.1), transparent 70%),
-    var(--surface);
+  border-color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .step--alert .step__icon {
   border-color: transparent;
-  background: var(--accent-soft);
+  background: var(--accent);
+  color: var(--on-accent);
 }
 
 .step__actions {
@@ -89,37 +89,6 @@
   gap: var(--space-4);
 }
 
-@media (min-width: 48rem) {
-  :root {
-    --top-height: 3.75rem;
-  }
-
-  .top {
-    position: sticky;
-    top: 0;
-    z-index: 20;
-  }
-
-  .top__inner {
-    flex-wrap: nowrap;
-    min-height: var(--top-height);
-    padding-block: 0;
-  }
-
-  .nav {
-    order: 0;
-    width: auto;
-    margin-right: auto;
-    margin-left: var(--space-3);
-  }
-
-  .nav a[aria-current="page"] {
-    border-radius: var(--radius-md);
-    background: var(--raised);
-    box-shadow: none;
-  }
-}
-
 /* A failed action, in a line, where the action was. */
 .notice {
   display: flex;
@@ -145,7 +114,6 @@
 }
 
 .cap-preview__figure {
-  color: var(--accent-hi);
   font-size: var(--text-xl);
   font-weight: 600;
   letter-spacing: -0.02em;

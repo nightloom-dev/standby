@@ -5,7 +5,7 @@ import { Compass } from "lucide-react";
 import { type ReactNode, useEffect, useRef } from "react";
 import { usePorts } from "../ports.ts";
 import { Link, type Route, useRouter } from "../router/index.tsx";
-import { buttonClass, EmptyState } from "../ui/index.ts";
+import { buttonClass, Chip, EmptyState } from "../ui/index.ts";
 import { DEMO_LINE_ID, Feed } from "./Feed.tsx";
 import { LineView } from "./LineView.tsx";
 import { Join } from "./Join.tsx";
@@ -15,32 +15,27 @@ import { NewLine } from "./NewLine.tsx";
 import "./screens.css";
 import "./flows.css";
 
-/** The mark: a flat trace with one burst. */
+/** The mark: a station ring around its point. */
 function Logo() {
   return (
-    <svg className="brand__mark" viewBox="0 0 28 24" width="28" height="24" aria-hidden="true">
-      <path d="M1 12h7l2.2-7 3.6 14 2.6-10 1.6 3H27" />
+    <svg className="brand__mark" viewBox="0 0 22 22" width="22" height="22" aria-hidden="true">
+      <circle cx="11" cy="11" r="9.5" fill="none" stroke="currentColor" strokeWidth="2" />
+      <circle cx="11" cy="11" r="3.5" fill="currentColor" />
     </svg>
   );
 }
 
 function Network({ health }: { health: Loaded<Health> }) {
-  if (health.state === "error") {
-    return (
-      <span className="network">
-        <span className="network__dot network__dot--down" aria-hidden="true" />
-        Testnet RPC out of reach
-      </span>
-    );
-  }
   return (
     <span className="network">
-      <span
-        className={health.state === "ready" ? "network__dot network__dot--ok" : "network__dot"}
-        aria-hidden="true"
-      />
-      Testnet
-      {health.state === "ready" ? <span> · ledger {health.data.latestLedger.toLocaleString("en")}</span> : null}
+      <Chip tone={health.state === "error" ? "warn" : "neutral"}>
+        {health.state === "error" ? "Testnet RPC out of reach" : "Stellar testnet"}
+      </Chip>
+      {health.state === "ready" ? (
+        <span>
+          ledger <span className="mono num network__ledger">{health.data.latestLedger.toLocaleString("en")}</span>
+        </span>
+      ) : null}
     </span>
   );
 }
@@ -91,7 +86,7 @@ export function Shell() {
   let screen: ReactNode;
   switch (route.name) {
     case "feed":
-      screen = <Feed health={health} />;
+      screen = <Feed />;
       break;
     case "line":
       screen = <LineView key={route.lineId} lineId={route.lineId} health={health} onRetryHealth={reloadHealth} />;

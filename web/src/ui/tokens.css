@@ -1,67 +1,79 @@
 /*
- * Design tokens. Dark only. The neutrals lean toward the accent's hue; signal orange is the one
- * accent and means "confirmed, open, yours to press". Green and yellow say a status and nothing else.
- * Text pairs are checked for WCAG AA: text, muted and faint on every surface are 4.5:1 or better.
+ * Design tokens. Light, map-first emergency console. Cool grey-blue neutrals in OKLCH; one amber
+ * accent, and it means only "a confirmed quake" or "the line is open". Green says done, blue says
+ * pending, brick says something went wrong; nothing else has a colour.
+ * Fonts: Bricolage Grotesque (400/700) for text, Red Hat Mono (500) for numbers and ids; loaded
+ * in index.html.
  */
-@import "geist/css/sans.css";
-@import "geist/css/mono.css";
-
 :root {
-  color-scheme: dark;
+  color-scheme: light;
 
-  --bg: #0e0c0a;
-  --surface: #161310;
-  --raised: #1f1a16;
-  --hover: #29231d;
-  --line: #2e2822;
-  /* Borders that carry meaning (inputs, hollow markers): 3:1 on bg, surface and raised. */
-  --line-strong: #74675a;
-  --text: #f4efe9;
-  --muted: #b9aea2;
-  --faint: #978b7e;
+  --bg: oklch(0.955 0.008 245);
+  /* Panels, cards, the rail: the lightest surface. */
+  --surface: oklch(0.992 0.003 245);
+  /* Buttons and raised controls sit on the panel colour. */
+  --raised: oklch(0.992 0.003 245);
+  /* Sunk: hover, group headers, the track of a segmented control. */
+  --hover: oklch(0.935 0.011 245);
+  --sunk: oklch(0.935 0.011 245);
+  --line: oklch(0.885 0.012 245);
+  /* Borders that carry meaning (inputs, hollow markers): 3:1 on bg and surface. */
+  --line-strong: oklch(0.63 0.02 250);
+  --text: oklch(0.24 0.025 255);
+  --muted: oklch(0.42 0.022 255);
+  --faint: oklch(0.5 0.018 255);
 
-  --accent: #ff6b1a;
-  --accent-hi: #ff8a47;
-  --accent-soft: #2a170c;
-  --on-accent: #170b03;
+  /* Emergency amber: the confirmed quake and the open line. Nothing else. */
+  --accent: oklch(0.79 0.15 72);
+  /* Amber as text or a thin line on a light surface (4.5:1). */
+  --accent-hi: oklch(0.49 0.12 60);
+  --accent-soft: oklch(0.955 0.045 82);
+  --on-accent: oklch(0.24 0.05 55);
 
-  --ok: #62d394;
-  --ok-soft: #16221b;
-  --warn: #f0c44c;
-  --warn-soft: #262013;
+  --ok: oklch(0.5 0.1 160);
+  --ok-soft: oklch(0.95 0.03 160);
+  /* Something failed or needs a person: brick, far from the amber. */
+  --warn: oklch(0.5 0.15 28);
+  --warn-soft: oklch(0.955 0.025 28);
+  /* Waiting on someone else: the registry, Gaian, a payer. */
+  --pend: oklch(0.5 0.12 258);
+  --pend-soft: oklch(0.945 0.025 258);
 
-  --font-sans: "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-mono: "Geist Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --font-sans: "Bricolage Grotesque", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Red Hat Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
 
-  --text-xs: 0.75rem;
-  --text-sm: 0.8125rem;
-  --text-md: 0.9375rem;
+  --text-xs: 0.78rem;
+  --text-sm: 0.875rem;
+  --text-md: 1rem;
   --text-lg: 1.125rem;
   --text-xl: 1.5rem;
   --text-2xl: 2rem;
-  --text-display: clamp(2.25rem, 1.35rem + 3.9vw, 4.25rem);
+  --text-display: clamp(1.75rem, 1.45rem + 1vw, 2.5rem);
 
   --space-1: 0.25rem;
   --space-2: 0.5rem;
   --space-3: 0.75rem;
   --space-4: 1rem;
   --space-5: 1.5rem;
-  --space-6: 2rem;
-  --space-7: 3rem;
-  --space-8: 4.5rem;
+  --space-6: 2.5rem;
+  --space-7: 4rem;
+  --space-8: 5rem;
 
   --radius-sm: 6px;
   --radius-md: 10px;
-  --radius-lg: 16px;
+  --radius-lg: 18px;
   --radius-pill: 999px;
 
-  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease: cubic-bezier(0.23, 1, 0.32, 1);
   --fast: 120ms;
   --base: 240ms;
   --slow: 900ms;
 
-  --shadow-raised: 0 1px 0 rgb(255 236 214 / 0.05) inset, 0 18px 40px -24px rgb(0 0 0 / 0.8);
-  --ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent-hi);
+  /* One shadow for everything that floats: a hairline, a contact shadow and a soft drop. */
+  --shadow-raised:
+    0 0 0 1px oklch(0.3 0.03 255 / 0.08), 0 1px 2px -1px oklch(0.3 0.03 255 / 0.08),
+    0 8px 24px -12px oklch(0.3 0.03 255 / 0.22);
+  --ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--text);
 
   /* The page's measure and its side padding. */
   --measure: 76rem;
