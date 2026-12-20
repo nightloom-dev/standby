@@ -26,8 +26,18 @@
 }
 
 .home-form .button,
+.home-form .step__actions,
+.pay-form > .button,
 .pay-form .step__actions {
   justify-self: start;
+}
+
+.no-line__invite {
+  display: grid;
+  gap: var(--space-2);
+  width: 100%;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
 }
 
 .copy-link {

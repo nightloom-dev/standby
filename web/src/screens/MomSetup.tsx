@@ -1,7 +1,7 @@
 // Mom's setup, after her wallet: her home on this phone, a line from the family, and the home
 // linked to that line. Coordinates stay on the device; the link sends 32 zero bytes (ADR-0005).
 import type { FeedQuake } from "@standby/api";
-import { Link2, MapPin, Users } from "lucide-react";
+import { Crosshair, Link2, MapPin, Users } from "lucide-react";
 import { type FormEvent, useMemo, useState } from "react";
 import { QuakeMap } from "../map/index.tsx";
 import { type Home, usePorts, type Wallet } from "../ports.ts";
@@ -21,15 +21,34 @@ function microdegrees(text: string, limit: number): number | null {
   return Math.abs(value) <= limit * 1e6 ? value : null;
 }
 
-export function HomeStep({ feed, radiusKm, onSaved }: { feed: FeedQuake[]; radiusKm: number | null; onSaved: () => void }) {
+export function HomeStep({
+  feed,
+  radiusKm,
+  initial,
+  onSaved,
+  onCancel,
+}: {
+  feed: FeedQuake[];
+  radiusKm: number | null;
+  initial?: Home | null;
+  onSaved: () => void;
+  onCancel?: () => void;
+}) {
   const ports = usePorts();
   const { busy, error, run } = useAction();
-  const [lat, setLat] = useState("");
-  const [lon, setLon] = useState("");
+  const [lat, setLat] = useState(initial ? (initial.latE6 / 1e6).toFixed(4) : "");
+  const [lon, setLon] = useState(initial ? (initial.lonE6 / 1e6).toFixed(4) : "");
   const [tried, setTried] = useState(false);
   const latE6 = microdegrees(lat, 90);
   const lonE6 = microdegrees(lon, 180);
   const markers = useMemo(() => markersOf(feed), [feed]);
+  const latestConfirmed = useMemo(
+    () =>
+      feed
+        .filter((quake) => quake.onchain.confirmed)
+        .sort((a, b) => b.feeds.usgs.timeMs - a.feeds.usgs.timeMs)[0] ?? null,
+    [feed],
+  );
 
   const save = (event: FormEvent): void => {
     event.preventDefault();
@@ -74,10 +93,35 @@ export function HomeStep({ feed, radiusKm, onSaved }: { feed: FeedQuake[]; radiu
             error={tried && lonE6 === null ? "Degrees east, −180 to 180, up to six decimals." : null}
           />
           {error === null ? null : <ActionError error={error} />}
-          <Button type="submit" tone="primary" busy={busy}>
-            <MapPin size={16} aria-hidden="true" />
-            Save home on this phone
-          </Button>
+          <div className="step__actions">
+            <Button type="submit" tone="primary" busy={busy}>
+              <MapPin size={16} aria-hidden="true" />
+              Save home on this phone
+            </Button>
+            {latestConfirmed === null ? null : (
+              <Button
+                tone="ghost"
+                onClick={() => {
+                  setLat(latestConfirmed.feeds.usgs.lat.toFixed(4));
+                  setLon(latestConfirmed.feeds.usgs.lon.toFixed(4));
+                }}
+              >
+                <Crosshair size={16} aria-hidden="true" />
+                Use latest confirmed quake
+              </Button>
+            )}
+            {onCancel === undefined ? null : (
+              <Button tone="ghost" onClick={onCancel}>
+                Cancel
+              </Button>
+            )}
+          </div>
+          {latestConfirmed === null ? null : (
+            <p className="faint">
+              For a replay test: places home near M{latestConfirmed.feeds.usgs.mag.toFixed(1)} ·{" "}
+              {latestConfirmed.feeds.usgs.place}.
+            </p>
+          )}
         </form>
       </Card>
       <QuakeMap
@@ -94,9 +138,22 @@ export function HomeStep({ feed, radiusKm, onSaved }: { feed: FeedQuake[]; radiu
   );
 }
 
-export function NoLine({ wallet }: { wallet: Wallet }) {
+export function NoLine({ wallet, onSeeded }: { wallet: Wallet; onSeeded: () => void }) {
+  const ports = usePorts();
+  const toast = useToast();
   const { href } = useRouter();
+  const { busy, error, run } = useAction();
   const link = new URL(href({ name: "newLine" }, { recipient: wallet.address }), window.location.origin).href;
+  const seed = () =>
+    run(async () => {
+      const result = await ports.demoFamily(wallet.address);
+      toast({
+        tone: "ok",
+        title: result.reused ? `Connected to line #${result.lineId}` : `Demo line #${result.lineId} ready`,
+        body: "Three testnet siblings (EUR, CAD, GBP) joined your replay line.",
+      });
+      onSeeded();
+    });
   return (
     <Card className="step">
       <span className="step__icon" aria-hidden="true">
@@ -104,10 +161,25 @@ export function NoLine({ wallet }: { wallet: Wallet }) {
       </span>
       <StepTitle>No family line yet</StepTitle>
       <p className="muted">
-        Send this link to your family. One of them opens a line for your wallet; the others join it, each with a cap
-        in their own currency.
+        Try the full flow on Stellar testnet with three demo siblings (EUR, CAD, GBP), or send the link below to your
+        family so they can open a line for your wallet.
       </p>
-      <CopyLink link={link} copied={{ tone: "ok", title: "Link copied", body: "Send it to your family." }} />
+      {error === null ? null : <ActionError error={error} />}
+      <div className="step__actions">
+        <Button tone="primary" busy={busy} onClick={seed}>
+          <Users size={16} aria-hidden="true" />
+          Connect 3 demo siblings
+        </Button>
+      </div>
+      {busy ? (
+        <p className="faint" role="status">
+          Creating a 7-day replay line and joining three payers on Stellar testnet (about 20 s)…
+        </p>
+      ) : null}
+      <div className="no-line__invite">
+        <p className="faint">Or send this link to your family:</p>
+        <CopyLink link={link} copied={{ tone: "ok", title: "Link copied", body: "Send it to your family." }} />
+      </div>
       <SignedInAs wallet={wallet} />
     </Card>
   );

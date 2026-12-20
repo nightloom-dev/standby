@@ -1,7 +1,7 @@
 // Mom's line once it is set up: on standby, a confirmed quake near home that can open it,
 // or open with what the family can pay. The unlock is the seismograph's moment.
 import type { RateResponse } from "@standby/api";
-import { Activity, LockOpen, Moon, QrCode } from "lucide-react";
+import { Activity, LockOpen, MapPin, Moon, QrCode } from "lucide-react";
 import { useState } from "react";
 import { fiatOf, formatCap, formatUnits, formatUsdc } from "../amounts/index.ts";
 import { type Home, usePorts } from "../ports.ts";
@@ -143,7 +143,7 @@ export function OpenCard({
   );
 }
 
-export function StandbyCard({ data }: { data: LineData }) {
+export function StandbyCard({ data, onChangeHome }: { data: LineData; onChangeHome?: () => void }) {
   const { rule } = data.line;
   const latest = data.unlocks[0];
   return (
@@ -164,6 +164,14 @@ export function StandbyCard({ data }: { data: LineData }) {
           {latest.quake && isReplay(latest.quake, data.line) ? " on a replayed event" : ""}.
         </p>
       ) : null}
+      {onChangeHome === undefined ? null : (
+        <div className="step__actions">
+          <Button small tone="ghost" onClick={onChangeHome}>
+            <MapPin size={14} aria-hidden="true" />
+            Change home on this phone
+          </Button>
+        </div>
+      )}
     </Card>
   );
 }

@@ -2,6 +2,7 @@
 // @standby/api schema of its route, every failure turned into a PortError with a code.
 import {
   apiErrorSchema,
+  demoFamilyResponseSchema,
   feedResponseSchema,
   healthSchema,
   payOrderResponseSchema,
@@ -21,7 +22,7 @@ type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 export type HttpPorts = Pick<
   Ports,
-  "health" | "feed" | "rate" | "payQuote" | "payOrder" | "paySend" | "payStatus"
+  "health" | "feed" | "rate" | "payQuote" | "payOrder" | "paySend" | "payStatus" | "demoFamily"
 >;
 
 /**
@@ -79,5 +80,6 @@ export function createHttpPorts(send: Fetch = (input, init) => fetch(input, init
         payStatusResponseSchema,
         `/api/pay/${encodeURIComponent(orderId)}${paymentXdr ? `?xdr=${encodeURIComponent(paymentXdr)}` : ""}`,
       ),
+    demoFamily: (recipient) => request(send, demoFamilyResponseSchema, "/api/demo/family", { recipient }),
   };
 }

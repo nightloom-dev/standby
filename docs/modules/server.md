@@ -22,6 +22,7 @@
 | `POST /api/pay/order` | `PayOrderResponse`: Gaian places the order; an order whose transaction the settlement key would refuse is answered `502` before mom spends. |
 | `POST /api/pay/send` | `PaySendResponse`: spend checks (`409 SPEND_MISMATCH`), XDR checks (`409 XDR_MISMATCH`), then the settlement key signs Gaian's transaction unchanged, the server submits it to `STELLAR_RPC_URL` and calls Gaian `verify`. Safe to repeat. |
 | `GET /api/pay/:orderId` | `PayStatusResponse`: the Gaian status and the spend on-chain; settles when Gaian completed and our payment landed, refunds when Gaian closed the order and our payment cannot land, or failed the payout after our payment landed (the refund is advanced from the settlement account's float), answers `review` for a cancelled or expired order whose payment landed, or a closed one whose XDR is gone. The one path with a parameter: a fixed path wins over it, and a deeper path is `404`. |
+| `POST /api/demo/family` | `DemoFamilyResponse`: seeds a 7-day replay line (15 USDC limit) with the three demo payers (`DEMO_PAYER_SECRETS`, EUR/CAD/GBP) for a judge's `C…` wallet; reuses an existing funded line (ADR-0007). `500 INTERNAL` without deployment or three valid seeds; `502 UPSTREAM` on RPC failure. |
 
 `500 INTERNAL`: on all five without the Gaian keys; on `/api/pay/*` while `deployments/testnet.json` names no `line`, `usdcSac` or `settlement`; on the three that read the chain while the port is `chainNotDeployed` (no `line` or `settlement` in the deployment); when `SETTLEMENT_SECRET` is missing or not a seed, on `order`, `send` and a status poll with `xdr` (they seal or unseal `paymentXdr`); when it is not the key of the deployment's `settlement`, on `send` and on a poll that has to `settle`. The server reads it from its own env (Vercel Production), not from the repository secret of `live-e2e.yml`.
 
@@ -39,6 +40,7 @@ Other errors are `{ error: { code, message } }` with `404 NOT_FOUND`, `405 METHO
 - `src/feed/`: `createFeed`, the data of `GET /api/feed` ([feed.md](feed.md)).
 - `src/quake/`: the pure core under both ([quake.md](quake.md)).
 - `src/payout/`: `/api/rate` and `/api/pay/*`, the settlement key and the chain port `ChainPort` ([payout.md](payout.md)).
+- `src/demo/`: `POST /api/demo/family` judge demo-line seeder (`DEMO_PAYER_SECRETS`, ADR-0007).
 
 **Import rules.**
 - Relative imports carry the `.ts` extension. Node runs the dev runner without a build step, and `rewriteRelativeImportExtensions` turns them into `.js` when Vercel compiles the function.

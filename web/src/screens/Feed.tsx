@@ -59,10 +59,15 @@ function LineDoor() {
         <p className="label">Pinned</p>
         <h2 className="card__title">Demo family</h2>
         <p className="muted">Three siblings on three continents keep one line for their mother.</p>
-        <Link className={buttonClass("primary")} href={href({ name: "line", lineId: DEMO_LINE_ID })}>
-          Open the demo line
-          <ArrowRight size={16} aria-hidden="true" />
-        </Link>
+        <div className="door__actions">
+          <Link className={buttonClass("primary")} href={href({ name: "line", lineId: DEMO_LINE_ID })}>
+            Open the demo line
+            <ArrowRight size={16} aria-hidden="true" />
+          </Link>
+          <Link className={buttonClass("default")} href={href({ name: "mom" })}>
+            Try it as mom
+          </Link>
+        </div>
       </div>
       <form className="door__form" onSubmit={open} noValidate>
         <Field

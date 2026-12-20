@@ -5,6 +5,7 @@
 // Domain types mirror docs/architecture/contracts/line.md and quake-registry.md, in camelCase.
 // Every `i128` is a decimal string, as in @standby/api: math on them is BigInt, never a float.
 import type {
+  DemoFamilyResponse,
   ErrorCode,
   FeedQuake,
   Health,
@@ -128,6 +129,8 @@ export type Ports = {
   paySend(request: PaySendRequest): Promise<PaySendResponse>;
   /** `paymentXdr`: the order's, so the server can settle; the line screen reads without it. */
   payStatus(orderId: string, paymentXdr?: string): Promise<PayStatusResponse>;
+  /** Seeds a 7-day replay line with three demo payers for a judge's passkey wallet (ADR-0007). */
+  demoFamily(recipient: string): Promise<DemoFamilyResponse>;
 
   // Chain reads and simulations through /api/rpc.
   line(lineId: number): Promise<Line>;
