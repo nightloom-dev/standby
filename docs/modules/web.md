@@ -6,7 +6,11 @@
 
 **Preview.** `/preview/*` on the dev server serves `web/preview.html`, which mounts the same `App` on `web/fixtures` (a stateful fake chain, Gaian sandbox, zone prover, passkey wallet and home store). Nothing in it calls the server or the network; a reload starts the story over. The production build leaves it out, and dependency-cruiser keeps `web/fixtures` out of `web/src`.
 
-**Ports.** `web/src/ports.ts` is the one seam: every server, chain, wallet, prover and device call goes through `usePorts()`. `main.tsx` fills the HTTP routes from `web/src/http`; the rest throw `UNAVAILABLE` until their module lands.
+**Ports.** `web/src/ports.ts` is the one seam: every server, chain, wallet, prover and device call goes through `usePorts()`. `main.tsx` fills the HTTP routes from `web/src/http`, the chain from `web/src/chain` (`packages/chain` bindings through `/api/rpc`, writes signed by `web/src/wallet`), the home from `web/src/home.ts` (IndexedDB) and the zone from `web/src/zone.ts`. Without the ids of `deployments/testnet.json` the chain ports throw `UNAVAILABLE`.
+
+**No ZK** (MILESTONES.md, 2026-12-20). `zone.ts` commits to the home with a salted SHA-256, checks the radius on the phone and sends a proof of zero bytes, which `unlock` ignores. The screens still speak of a proof.
+
+**Chain history.** Spends, unlocks and a recipient's lines come from the RPC's events, which it keeps for about 7 days.
 
 **Routes.**
 - `/` feed: map and list of M4.5+ events, both feeds and the on-chain registry, `?days=` and `?quake=`.
@@ -22,7 +26,7 @@
 | --- | --- | --- |
 | `CANCELLED` | WebAuthn `NotAllowedError` or `AbortError`: the prompt closed, no signature | sent nothing |
 | `NO_WALLET` | the kit's `WalletNotConnectedError`, raised before the prompt (the kit's `dist/kit/tx-ops.js` line 428, `dist/kit/webauthn-ops.js` line 59) | sent nothing |
-| `UNAVAILABLE` | no wallet port in this build (`main.tsx`) | sent nothing |
+| `UNAVAILABLE` | no deployment in this build (`main.tsx`) | sent nothing |
 | `RELAY_REFUSED` | `/api/send` answered 403: it forwards nothing (server-api.md §6), and the kit's relayer client does not retry | sent nothing |
 | `NotFound`, `LineClosed`, `OverLimit`, `InsufficientLine`, `StaleRate`, `UnknownCurrency` | the simulation of `line.spend` before the passkey (line.md §6); the port gives these names to nothing else | sent nothing |
 | `UPSTREAM` | `/api/send` 502 or the relay timed out: Channels may have the transaction | may have landed |

@@ -1,6 +1,6 @@
 // The chain port: every read and write of the `line` contract that the pay flow needs
-// (docs/architecture/contracts/line.md). The contracts and their bindings (packages/chain) are not
-// on testnet yet, so the router wires `chainNotDeployed`; the bindings implement this type later.
+// (docs/architecture/contracts/line.md). server/src/chain implements it on the packages/chain
+// bindings; without a deployment the router wires `chainNotDeployed`.
 //
 // Units: every amount is stroops (7 decimals) as a bigint. Ids are the contract's u32 ids. Addresses
 // and contract ids are strkeys (G…, C…). Transaction hashes are 64 lower-case hex characters.

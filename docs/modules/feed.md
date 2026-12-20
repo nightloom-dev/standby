@@ -30,7 +30,7 @@
 - A missing or `null` place becomes `""`. A USGS item whose `url` is not an http(s) link is left out, because the web renders it as a link.
 - `onchain` comes from `quakeChain.status`, asked once for all listed ids. An id that the answer does not hold is `{ confirmed: false, txHash: null }`.
 
-**The chain port.** `QuakeChain` of [watch.md](watch.md). The feed calls only `status`. While no registry is deployed (`quakeChain` is `null`, which is what `handle` wires today) every quake is `{ confirmed: false, txHash: null }` and nothing is asked.
+**The chain port.** `QuakeChain` of [watch.md](watch.md). The feed calls only `status`. While the deployment names no registry (`quakeChain` is `null`) every quake is `{ confirmed: false, txHash: null }` and nothing is asked.
 
 **One feed down.**
 
@@ -48,10 +48,7 @@
 
 **Live check, 2026-12-19 (about 10:00 UTC).** `handle` called once in-process with `GET /api/feed?days=7`, no key and no registry. The answer came in 0.4 s and parsed with `feedResponseSchema`: 117 quakes, 116 of them with an EMSC reading, none confirmed. The newest, USGS M4.6 `us7000u79f`, is paired with an EMSC M4.3 reading: this is the kind of event that `minmag=4.5` left without a partner (114 of 118 in the snapshot of [quake.md](quake.md)).
 
-**Unverified until the contracts are deployed.**
+**Not verified.**
 
-- `onchain` has never come from a real registry: no implementation of `QuakeChain` exists.
 - How long `status` takes for about 120 ids, and whether the route stays under 10 s with it.
 - That `txHash` links to the transaction that emitted `confirmed` (AC-01, level P).
-
-**Tests.** `npx vitest run server/src/feed`. Fake `fetch`, a fixed clock and a fake port; the feeds are the recorded ones of `server/src/quake/fixtures/`.

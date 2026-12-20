@@ -10,7 +10,7 @@
 | --- | --- |
 | `gaian` | The client of `server/src/gaian` (only `parseQr`, `quote`, `placeOrder`, `verifyOrder`, `order`, `rate`); `null` when `GAIAN_API_KEY` or `GAIAN_API_SECRET` is unset → 500 `INTERNAL`. |
 | `gaianUserId` | `GAIAN_USER_ID`; unset → `/api/pay/quote` answers 500 `INTERNAL`. |
-| `chain` | The chain port `ChainPort` (below). The router wires `chainNotDeployed` until `packages/chain` has the bindings. |
+| `chain` | `ChainPort` (below), from `server/src/chain`. The USGS watcher sources `settle`. |
 | `deployment` | Reads `line`, `usdcSac`, `settlement` from `deployments/testnet.json`. Any of them null → every pay route answers 500 `INTERNAL` ("not deployed") and calls nobody. |
 | `payments` | `PaymentRpc`: `status(hash)` (RPC `getTransaction`) and `submit(envelope, hash)` (RPC `sendTransaction`, then `getTransaction` every 1 s, 8 times). Straight to `STELLAR_RPC_URL`, never through `/api/rpc`. Each RPC call stops after 8 s. |
 | `sign` | `createSettlementSigner(SETTLEMENT_SECRET)`: the seed is read once, at start, and lives only in this closure. |
