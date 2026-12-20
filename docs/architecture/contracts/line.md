@@ -76,7 +76,7 @@ fn ledger(env: Env, line_id: u32) -> Result<Vec<LedgerEntry>, Error>;
 | `join` | `payer` | `Line`, Reflector | `Line` (payers); SAC allowance | `NotFound`, `UnknownCurrency` | `joined` |
 | `set_home` | the line's `recipient` | `Line` | `Line` (home) | `NotFound` | `home_set` |
 | `zone_inputs` | nobody | `Line`, registry `get` | — | `NotFound`, `NoHome`, `NotConfirmed` | — |
-| `unlock` | nobody: the proof is the authorization | `Line`, `Vk`, registry `get` | `Line` (`open_until`) | `NotFound`, `NoHome`, `NotConfirmed`, `BelowMagnitude`, `BeforeSince`, `TooOld`, `BadProof` | `unlocked` |
+| `unlock` | nobody: the watcher quorum is the authorization (ZK cut, ADR-0005) | `Line`, registry `get` (`Vk` only after N4) | `Line` (`open_until`) | `NotFound`, `NoHome`, `NotConfirmed`, `BelowMagnitude`, `BeforeSince`, `TooOld`, `BadProof` | `unlocked` |
 | `preview` | nobody | `Line`, Reflector, SAC `balance` and `allowance` | — | `NotFound`, `LineClosed`, `OverLimit`, `UnknownCurrency`, `StaleRate`, `InsufficientLine` | — |
 | `spend` | the line's `recipient` | same as `preview` | `Line` (`used`, `drawn`, `delta`), `Spend(id)`, `NextSpend`, `Order(order_ref)`; SAC balances and allowances | same as `preview` | `spent` |
 | `settle` | `settlement` | `Spend`, `Line` | `Spend` (status); on refund also `Line` and SAC balances | `NotFound`, `AlreadySettled` | `settled` |
@@ -91,13 +91,13 @@ Rules per function:
   2. Calls `usdc.approve(payer, line, allowance, live_until_ledger)`. The payer's one signature covers `join` and this nested call.
   3. Appends the payer. If the payer is already in the line, their `weight_bps` and `cap` are replaced in place; `drawn` and `delta` are kept.
 - **`set_home`** stores the commitment (zone-proof.md §3). A later call replaces it.
-- **`zone_inputs`** returns the five public inputs `[commitment, lat0, lon0, cosK, radius]` for this line and quake (zone-proof.md §2). The prover must use exactly these values.
+- **`zone_inputs`** returns the five public inputs `[commitment, lat0, lon0, cosK, radius]` for this line and quake (zone-proof.md §2). The prover must use exactly these values. Under the ZK cut (ADR-0005) it returns `[]` after its three checks.
 - **`unlock`** reads `quake = registry.get(quake_id)` and checks, in this order:
   1. the line has a home, else `NoHome`; `quake` is `Some`, else `NotConfirmed`;
   2. `quake.mag_x10 ≥ rule.min_mag_x10`, else `BelowMagnitude`;
   3. `quake.time_ms ≥ rule.since_ms`, else `BeforeSince`;
   4. `now_ms − quake.time_ms ≤ rule.max_age_secs × 1000` (a quake time in the future counts as age 0), else `TooOld`;
-  5. `zone_check::check(&env, &vk, &home, quake.lat_e6, quake.lon_e6, rule.radius_km, &proof)` is `true`, else `BadProof`. The contract builds the public inputs from its own storage (INV-10).
+  5. `zone_check::check(&env, &vk, &home, quake.lat_e6, quake.lon_e6, rule.radius_km, &proof)` is `true`, else `BadProof`. The contract builds the public inputs from its own storage (INV-10). **Skipped under the ZK cut (ADR-0005):** `proof` is ignored and the zone is not checked; callers pass a zero `Proof`.
   Then `open_until = now_s + rule.open_secs`. The event carries `replay = quake.time_ms < created_ms`.
 - **`preview`** runs steps 1–4 of `spend` and returns the shares. It moves nothing.
 - **`spend`**
@@ -112,7 +112,7 @@ Rules per function:
   - `paid = false`: for each share with `amount > 0`, `usdc.transfer(settlement, payer, share.amount)`; step 6 of `spend` is reversed (`used`, `drawn`, `delta`); status becomes `Refunded`. The one `settlement` signature covers the nested transfers.
   - A refund does not give back the SAC allowance that `spend` consumed.
 - **Views** return the stored state. `line(id).open_until > now` is the AC-05 check.
-- If SPEC §9 cut 1 fires, nothing in this file changes; see zone-proof.md §7.
+- ZK cut applied 2026-12-20 (ADR-0005): `set_home` is still required, the web sends 32 zero bytes as the commitment and a zero `Proof`; step 5 of `unlock` is skipped and `BadProof` is not returned. The signatures do not change.
 
 Traps (host error, no contract error code): missing authorization; `amount ≤ 0`; `limit ≤ 0`; `cap.amount ≤ 0`; `allowance < 0`; `weight_bps` outside `1..=10_000`; proof bytes that are not curve points; a failing SAC call (for example `live_until_ledger` in the past); a 9th distinct payer in `join` (at most 8); a `spend` whose `order_ref` was already spent (ADR-0004). The web validates these before it asks for a signature.
 
@@ -171,7 +171,7 @@ Example: weights 4000 / 3500 / 2500, `amount` 100 USDC, rooms 100 / 10 / 100 USD
 | 4 | `BelowMagnitude` | `unlock` | `quake.mag_x10 < rule.min_mag_x10`. |
 | 5 | `BeforeSince` | `unlock` | `quake.time_ms < rule.since_ms`. |
 | 6 | `TooOld` | `unlock` | `now_ms − quake.time_ms > rule.max_age_secs × 1000`. |
-| 7 | `BadProof` | `unlock` | The proof does not verify against the inputs the contract built. |
+| 7 | `BadProof` | `unlock` | The proof does not verify against the inputs the contract built. Not returned under the ZK cut (ADR-0005). |
 | 8 | `LineClosed` | `preview`, `spend` | `now_s ≥ open_until`. |
 | 9 | `OverLimit` | `preview`, `spend` | `used + amount > limit`. |
 | 10 | `InsufficientLine` | `preview`, `spend` | `Σ room < amount`. |
