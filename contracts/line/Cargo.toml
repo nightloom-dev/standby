@@ -16,3 +16,4 @@ zone-check = { path = "../zone-check" }
 
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }
+quake-registry = { path = "../quake-registry" }
