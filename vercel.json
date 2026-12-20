@@ -9,5 +9,8 @@
       "maxDuration": 60
     }
   },
-  "rewrites": [{ "source": "/api/(.*)", "destination": "/api/[...route]" }]
+  "rewrites": [
+    { "source": "/api/(.*)", "destination": "/api/[...route]" },
+    { "source": "/((?!api/).*)", "destination": "/index.html" }
+  ]
 }
