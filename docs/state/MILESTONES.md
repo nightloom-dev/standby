@@ -10,7 +10,7 @@ gates; each milestone's demo goes to people as a `to:human` message. Replaces SP
 - Tasks: U1–U6 (merged to `main` by a81dd31).
 - Demo: prod URL serves the skeleton; `/api/health` shows the live testnet ledger; Day-1 6a pass (DAY1.md).
 
-## M1: Contracts on testnet — status: active — due Sun 2026-12-20 08:00Z
+## M1: Contracts on testnet — status: demo — due Sun 2026-12-20 08:00Z
 
 - Cut: ZK zone not done by Sun 06:00Z → unlock by watcher quorum only (see "Cut plan").
 - naezo: N1 (Cargo workspace, Rust verify steps run), N2 share-split, N3 quake-registry, N4 circuit +
@@ -20,7 +20,12 @@ gates; each milestone's demo goes to people as a `to:human` message. Replaces SP
   ready to switch to the deployed registry.
 - Demo criteria: `cargo test` green in CI (AC-02, 04–06, 09, 11 at U); contract ids in
   `deployments/testnet.json`; one `unlock` and one 3-payer `spend` visible on stellar.expert.
-- How to run the demo: open the tx links from N7's close reason; `scripts/verify` green on main.
+- How to run the demo: open the tx links in the N7 card (`scripts/bd show standby-3co.7`, comment of
+  2026-12-20); `scripts/verify` green on main. Line `CBW4YZYJ…4CQL`, quake-registry `CBEB7RCJ…LI35`;
+  quake us7000u7b4 attested by both watchers, line #1 unlocked, 10 USDC spent 5/3/2 by three payers.
+- Cut applied 2026-12-20 06:58Z: no ZK. N4 and N5 deferred; `unlock` is quorum-only and ignores the
+  proof argument. New assumptions: the demo unlock is a replay (the quake is older than the line); a
+  first `unlock` built by stellar-sdk 17.5 can fail on fees (standby-02l), the CLI-built one passed.
 
 ## M2: Live end to end on prod — status: planned — due Sun 2026-12-20 16:00Z
 
