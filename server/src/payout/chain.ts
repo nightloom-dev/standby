@@ -39,10 +39,7 @@ export type ChainPort = {
   /** RPC `getTransaction(txHash)` with its `spent` and `transfer` events decoded. */
   transactionEvents(txHash: string): Promise<TransactionEvents>;
 
-  /**
-   * The spend whose `spent` event from the `line` contract carries this `order_ref`
-   * (filter `[spent, *]`, line.md §7); the lowest `spend_id` if several; null if none.
-   */
+  /** The first spend of this `order_ref`, from the `line` contract's `Order(order_ref)` entry (line.md §8); null if none. */
   spendByOrderRef(orderRef: string): Promise<number | null>;
 
   /** `line.spend_of(spend_id).status`; null when the contract answers `NotFound`. */

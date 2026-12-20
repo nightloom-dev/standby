@@ -62,14 +62,15 @@ it("decodes spent and transfer events of one transaction", () => {
   });
 });
 
-it("finds the lowest spend of an order across event pages", async () => {
-  const spent = (orderRef: string, spendId: number) => ({ value: map({ order_ref: nativeToScVal(orderRef), spend_id: u32(spendId) }) });
-  const cursor = (ledger: bigint) => `${ledger << 32n}-0`;
-  const pages = [
-    { events: [spent("a", 9)], cursor: cursor(100n), latestLedger: 200 },
-    { events: [spent("b", 1), spent("a", 4)], cursor: cursor(200n), latestLedger: 200 },
-  ];
-  const server = { getHealth: async () => ({ oldestLedger: 1 }), getEvents: async () => pages.shift() } as unknown as rpc.Server;
+it("reads an order's spend from the line's Order(order_ref) storage entry", async () => {
+  const stored = xdr.ScVal.scvVec([sym("Order"), nativeToScVal("a", { type: "string" })]).toXdr("base64");
+  const server = {
+    getLedgerEntries: async (key: xdr.LedgerKey) => {
+      const data = key.value as xdr.LedgerKeyContractData;
+      const hit = data.key.toXdr("base64") === stored && data.durability === xdr.ContractDataDurability.persistent;
+      return { entries: hit ? [{ val: { type: "contractData", value: { val: u32(4) } } }] : [] };
+    },
+  } as unknown as rpc.Server;
   const chain = createLineChain({
     server,
     rpcUrl: "https://rpc.example",
@@ -79,7 +80,7 @@ it("finds the lowest spend of an order across event pages", async () => {
     key: createSettlementSigner(undefined),
   });
   await expect(chain.spendByOrderRef("a")).resolves.toBe(4);
-  expect(pages).toHaveLength(0);
+  await expect(chain.spendByOrderRef("b")).resolves.toBeNull();
 });
 
 it("reads attested and confirmed quakes from the registry's storage entries", async () => {

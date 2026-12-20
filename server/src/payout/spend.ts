@@ -43,8 +43,8 @@ export async function checkSpend(
     return fail("the USDC transfers into the settlement account do not add up to the order's settlementAmount");
   }
 
-  // The contract does not refuse a repeated order_ref, and the status route settles the lowest
-  // spend_id that carries it. A payment for any other spend would leave that one unsettled.
+  // The contract traps a repeated order_ref (ADR-0004). Kept as a defence: the status route settles
+  // the first spend of the order, so a payment for any other would leave that one unsettled.
   if ((await chain.spendByOrderRef(order.orderId)) !== spent.spendId) {
     return fail("an earlier spend carries this order_ref: the status route would settle that one, not this");
   }

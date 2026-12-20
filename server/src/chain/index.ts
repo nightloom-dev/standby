@@ -46,6 +46,16 @@ async function submit(tx: contract.AssembledTransaction<unknown>): Promise<strin
   return hash;
 }
 
+/** The ledger key of a contract's persistent `Name(arg)` storage entry. */
+const persistentKey = (contractId: string, name: string, arg: string): xdr.LedgerKey =>
+  xdr.LedgerKey.contractData(
+    new xdr.LedgerKeyContractData({
+      contract: new Address(contractId).toScAddress(),
+      key: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol(name), nativeToScVal(arg, { type: "string" })]),
+      durability: xdr.ContractDataDurability.persistent,
+    }),
+  );
+
 const share = ({ payer, amount, fair }: line.Share): ChainShare => ({ payer, amount, fair });
 
 /** The `spent` and `transfer` events among one transaction's contract events. */
@@ -94,12 +104,12 @@ export function createLineChain({ server, rpcUrl, line: contractId, source, sett
       return { status: "SUCCESS", ...decodeEvents(tx.events.contractEventsXdr.flat()) };
     },
 
+    // The contract keeps `Order(order_ref)` = the first spend of the order (line.md §8): one read,
+    // and it outlives the RPC's event window.
     async spendByOrderRef(orderRef) {
-      const ids = (await allEvents(server, contractId, "spent"))
-        .map((event) => scValToNative(event.value))
-        .filter((data) => data.order_ref === orderRef)
-        .map((data) => data.spend_id as number);
-      return ids.length > 0 ? Math.min(...ids) : null;
+      const { entries } = await server.getLedgerEntries(persistentKey(contractId, "Order", orderRef));
+      const val = entries[0]?.val;
+      return val?.type === "contractData" ? (scValToNative(val.value.val) as number) : null;
     },
 
     async spendStatus(spendId) {
@@ -138,20 +148,11 @@ export type QuakeChainConfig = {
 };
 
 export function createQuakeChain({ server, rpcUrl, registry, watchers }: QuakeChainConfig): QuakeChain {
-  const entryKey = (name: "Readings" | "Quake", quakeId: string): xdr.LedgerKey =>
-    xdr.LedgerKey.contractData(
-      new xdr.LedgerKeyContractData({
-        contract: new Address(registry).toScAddress(),
-        key: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol(name), nativeToScVal(quakeId, { type: "string" })]),
-        durability: xdr.ContractDataDurability.persistent,
-      }),
-    );
-
   return {
     // The storage entries are read directly (quake-registry.md §8): a week of quakes takes two
     // calls, where `get` and `readings` would take two simulations per quake.
     async status(quakeIds) {
-      const keys = quakeIds.flatMap((id) => [entryKey("Readings", id), entryKey("Quake", id)]);
+      const keys = quakeIds.flatMap((id) => [persistentKey(registry, "Readings", id), persistentKey(registry, "Quake", id)]);
       const status = new Map<string, QuakeStatus>();
       for (let at = 0; at < keys.length; at += KEYS_PER_CALL) {
         const { entries } = await server.getLedgerEntries(...keys.slice(at, at + KEYS_PER_CALL));
