@@ -1,6 +1,8 @@
 // The quake map: MapLibre on the OpenFreeMap positron style, muted to the page. This entry is light; MapLibre itself
-// is a separate chunk that loads after the first paint. The map draws quakes, and on mom's own
-// screen only, her home and its radius: no other screen passes a zone.
+// is a separate chunk that loads after the first paint. The map draws quakes and, when a screen passes a
+// zone, a circle with a pin at its centre. Mom's own screen passes her home and its radius; the line screen
+// passes the circle around the epicentre that opened the line, hides the pin and the legend, and says in
+// its own words that home is somewhere inside. Home itself is drawn on mom's screen only (SPEC §12).
 import { lazy, Suspense } from "react";
 import "./map.css";
 import type { QuakeMapProps, QuakeStatus } from "./types.ts";
@@ -20,7 +22,10 @@ function StatusMark({ status }: { status: QuakeStatus }) {
   return <span className={`mark mark--${status}`} aria-hidden="true" />;
 }
 
-/** What the marks mean. Under the map by default; a screen that floats it elsewhere passes `legend={false}`. */
+/**
+ * What the marks mean; `zoneKm` adds the home circle, so pass it only where the circle is centred on home.
+ * Under the map by default; a screen that floats it elsewhere passes `legend={false}`.
+ */
 export function MapLegend({ zoneKm }: { zoneKm?: number | undefined }) {
   return (
     <ul className="map__legend">

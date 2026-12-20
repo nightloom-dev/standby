@@ -4,7 +4,7 @@
 import { ArrowRight, Fingerprint, LockOpen, Moon } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
 import { formatUnits, formatUsdc } from "../amounts/index.ts";
-import { QuakeMap } from "../map/index.tsx";
+import { MapLegend, QuakeMap } from "../map/index.tsx";
 import { usePorts, type Wallet } from "../ports.ts";
 import { Link, useRouter } from "../router/index.tsx";
 import { Busy, buttonClass, formatMoment, Skeleton, Stat, SummaryBar, useNow } from "../ui/index.ts";
@@ -109,9 +109,13 @@ function Ready({ mom, wallet, reload }: { mom: MomData & { line: NonNullable<Mom
           selectedId={mom.candidate?.feed.quakeId ?? null}
           onSelect={() => undefined}
           zone={mom.home ? { lat: mom.home.latE6 / 1e6, lon: mom.home.lonE6 / 1e6, radiusKm: line.rule.radiusKm } : null}
+          legend={false}
         />
       </div>
-      <SummaryBar label="Your line at a glance" trace={null}>
+      <div className="map__float mom-stage__legend">
+        <MapLegend zoneKm={mom.home ? line.rule.radiusKm : undefined} />
+      </div>
+      <SummaryBar label="Your line at a glance">
         <Stat
           label={`Line #${line.lineId}`}
           value={

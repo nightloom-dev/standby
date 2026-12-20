@@ -80,6 +80,7 @@ function HomeMap({ data }: { data: LineData }) {
         selectedId={null}
         onSelect={() => undefined}
         zone={latest === null ? null : { lat: latest.latE6 / 1e6, lon: latest.lonE6 / 1e6, radiusKm }}
+        legend={false}
       />
       <div className="card line__knows">
         <h2 className="card__title" id="knows-title">

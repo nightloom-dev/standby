@@ -110,21 +110,16 @@
   margin-top: var(--space-2);
 }
 
-/* The summary bar: the trace on top, the figures of the screen under it. */
+/* The summary bar: the figures of a screen. */
 .summary {
   border-radius: var(--radius-lg);
   background: var(--surface);
   box-shadow: var(--shadow-raised);
 }
 
-.summary__trace {
-  padding: var(--space-4) var(--space-5) var(--space-2);
-}
-
 .summary__stats {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  border-top: 1px solid var(--line);
 }
 
 .stat {

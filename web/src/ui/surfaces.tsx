@@ -63,11 +63,10 @@ export function EmptyState({
   );
 }
 
-/** The bar on top of a screen: the trace, then up to four `Stat`s. */
-export function SummaryBar({ label, trace, children }: { label: string; trace: ReactNode; children: ReactNode }) {
+/** A screen's figures at a glance: up to four `Stat`s. */
+export function SummaryBar({ label, children }: { label: string; children: ReactNode }) {
   return (
     <section className="summary rise" aria-label={label}>
-      <div className="summary__trace">{trace}</div>
       <dl className="summary__stats">{children}</dl>
     </section>
   );

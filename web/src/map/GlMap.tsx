@@ -189,7 +189,7 @@ export default function GlMap({ quakes, selectedId, onSelect, zone, onPick }: Qu
     const tags = quakes.flatMap((quake) => {
       if (!quake.tag) return [];
       const element = document.createElement("div");
-      element.className = "map__tag";
+      element.className = "map__float map__tag";
       element.setAttribute("aria-hidden", "true");
       const title = document.createElement("b");
       title.textContent = quake.tag.title;

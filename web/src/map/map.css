@@ -81,13 +81,17 @@
   box-shadow: var(--shadow-raised);
 }
 
-/* The label card beside a named event: on the desktop map only. */
-.map__tag {
-  display: grid;
+/* A card floating over the map: a marker's label, a legend a screen lays over its map. */
+.map__float {
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
   background: var(--surface);
   box-shadow: var(--shadow-raised);
+}
+
+/* The label card beside a named event: on the desktop map only. */
+.map__tag {
+  display: grid;
   color: var(--text);
   white-space: nowrap;
   pointer-events: none;

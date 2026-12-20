@@ -24,8 +24,8 @@
   border-radius: 0;
 }
 
-.mom-stage__map figcaption {
-  padding: 0 var(--space-4);
+.mom-stage__legend {
+  margin: var(--space-3) var(--space-3) 0;
 }
 
 /* The line at a glance: under the map on a phone, over its top edge from a laptop up. */
@@ -35,10 +35,6 @@
   border-radius: var(--radius-lg);
   background: var(--surface);
   box-shadow: var(--mom-float);
-}
-
-.mom-stage > .summary .summary__trace {
-  display: none;
 }
 
 .mom-stage .summary__stats {
@@ -191,15 +187,13 @@
   }
 
   /* The legend floats at the foot of the map, right of the phone. */
-  .mom-stage__map figcaption {
+  .mom-stage__legend {
     position: absolute;
+    z-index: 2;
     bottom: var(--space-5);
     left: calc(var(--space-5) * 2 + 26.25rem);
     max-width: calc(100% - 26.25rem - 27rem);
-    padding: var(--space-2) var(--space-3);
-    border-radius: var(--radius-md);
-    background: var(--surface);
-    box-shadow: var(--mom-float);
+    margin: 0;
   }
 
   .mom-stage > .summary {

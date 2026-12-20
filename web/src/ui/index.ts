@@ -19,4 +19,3 @@ export {
   SummaryBar,
 } from "./surfaces.tsx";
 export { formatClock, formatDate, formatMoment, formatRelative, formatSpan, Time, useNow } from "./Time.tsx";
-export { type Spike, Trace } from "./Trace.tsx";

@@ -24,8 +24,6 @@
   box-shadow: none;
 }
 
-/* The legend speaks of feeds and of mom's own home; here the card says what the circle is. */
-.line__map .map > figcaption,
 /* The circle is drawn around the epicentre: its centre is not home, so no home pin. */
 .line__map .map__home {
   display: none;

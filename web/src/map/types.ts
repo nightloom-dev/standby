@@ -13,7 +13,11 @@ export type MapQuake = {
   tag?: { title: string; note: string };
 };
 
-/** Mom's home and the radius around it. Only her own screen passes it (SPEC §12). */
+/**
+ * A circle on the map, with a pin at its centre. On mom's screen: her home and its radius. On the line
+ * screen: the epicentre that opened the line and the rule's radius, home somewhere inside, the pin hidden.
+ * Home itself is drawn on mom's own screen only (SPEC §12).
+ */
 export type Zone = { lat: number; lon: number; radiusKm: number };
 
 export type QuakeMapProps = {
