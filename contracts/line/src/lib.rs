@@ -41,7 +41,7 @@ impl Line {
         s.set(&Key::Vk, &vk);
         s.set(&Key::NextLine, &1u32);
         s.set(&Key::NextSpend, &1u32);
-        s.extend_ttl(TTL, TTL);
+        s.extend_ttl(TTL, TTL_EXTEND_TO);
     }
 
     pub fn create_line(
@@ -226,9 +226,9 @@ impl Line {
         };
         let store = env.storage().persistent();
         store.set(&Key::Spend(spend_id), &sp);
-        store.extend_ttl(&Key::Spend(spend_id), TTL, TTL);
+        store.extend_ttl(&Key::Spend(spend_id), TTL, TTL_EXTEND_TO);
         store.set(&Key::Order(order_ref.clone()), &spend_id);
-        store.extend_ttl(&Key::Order(order_ref.clone()), TTL, TTL);
+        store.extend_ttl(&Key::Order(order_ref.clone()), TTL, TTL_EXTEND_TO);
         Spent {
             line_id,
             spend_id,
@@ -264,8 +264,10 @@ impl Line {
             sp.status = SpendStatus::Refunded;
         }
         env.storage().persistent().set(&key, &sp);
-        env.storage().persistent().extend_ttl(&key, TTL, TTL);
-        env.storage().instance().extend_ttl(TTL, TTL);
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, TTL, TTL_EXTEND_TO);
+        env.storage().instance().extend_ttl(TTL, TTL_EXTEND_TO);
         Settled {
             line_id: sp.line_id,
             spend_id,
