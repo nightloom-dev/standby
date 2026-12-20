@@ -25,6 +25,11 @@ type Stage =
   | { name: "quote"; quote: PayQuoteResponse; fail: boolean }
   | { name: "receipt"; quote: PayQuoteResponse; spend: Spend; pay: PayStatusResponse | null };
 
+/** Verified Gaian sandbox QR Ph merchant string (TEST PHARMACY, General Santos) for quick testing. */
+const SANDBOX_QR =
+  "00020101021128520011ph.ppmi.p2m0111GXCHPHM2XXX03182170200000123456785204591253036085802PH5913TEST PHARMACY6014GENERAL SANTOS6304C4CA";
+const SANDBOX_AMOUNT = "100";
+
 function Scan({ lineId, rate, onQuote, onCancel }: { lineId: number; rate: RateResponse; onQuote: (quote: PayQuoteResponse, fail: boolean) => void; onCancel: () => void }) {
   const ports = usePorts();
   const { busy, error, run } = useAction();
@@ -48,6 +53,17 @@ function Scan({ lineId, rate, onQuote, onCancel }: { lineId: number; rate: RateR
       <form className="pay-form" onSubmit={submit} noValidate>
         <QrInput value={qr} onChange={setQr} />
         {tried && qr.trim() === "" ? <p className="field__note field__note--error">Scan or paste the merchant&rsquo;s QR first.</p> : null}
+        <Button
+          small
+          tone="ghost"
+          onClick={() => {
+            setQr(SANDBOX_QR);
+            if (amount === "") setAmount(SANDBOX_AMOUNT);
+          }}
+        >
+          <QrCode size={14} aria-hidden="true" />
+          Use sandbox pharmacy QR ({SANDBOX_AMOUNT} {rate.fiatCurrency})
+        </Button>
         <Field
           label={`Amount in ${rate.fiatCurrency}`}
           prefix={rate.fiatCurrency}

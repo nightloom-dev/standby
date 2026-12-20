@@ -87,3 +87,12 @@ test("a request that never gets an answer is NETWORK", async () => {
   };
   expect(await codeOf(createHttpPorts(send).health())).toBe("NETWORK");
 });
+
+test("demoFamily posts the recipient address and parses lineId and reused", async () => {
+  const recipient = `C${"A".repeat(55)}`;
+  const post = answering(200, { lineId: 4, reused: false });
+  expect(await createHttpPorts(post.send).demoFamily(recipient)).toEqual({ lineId: 4, reused: false });
+  expect(post.calls[0]?.path).toBe("/api/demo/family");
+  expect(post.calls[0]?.init?.method).toBe("POST");
+  expect(post.calls[0]?.init?.body).toBe(JSON.stringify({ recipient }));
+});

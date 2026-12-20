@@ -54,12 +54,29 @@ function Ready({ mom, wallet, reload }: { mom: MomData & { line: NonNullable<Mom
   const now = useNow();
   const { href } = useRouter();
   const [paying, setPaying] = useState(false);
+  const [editingHome, setEditingHome] = useState(false);
   const [trail, setTrail] = useState<Payment | null>(null);
+  const markers = useMemo(() => markersOf(mom.feed), [mom.feed]);
   const data = mom.line;
   const { line } = data;
+  if (editingHome) {
+    return (
+      <Frame title={WELCOME} lede={LEDE}>
+        <HomeStep
+          feed={mom.feed}
+          radiusKm={line.rule.radiusKm}
+          initial={mom.home}
+          onSaved={() => {
+            setEditingHome(false);
+            reload();
+          }}
+          onCancel={() => setEditingHome(false)}
+        />
+      </Frame>
+    );
+  }
   const open = line.openUntil * 1000 > now;
   const can = spendable(data);
-  const markers = useMemo(() => markersOf(mom.feed), [mom.feed]);
   const life = Math.max(1, now - line.createdMs);
   const spikes: Spike[] = data.unlocks.map(({ unlock }) => ({
     id: unlock.txHash,
@@ -123,7 +140,7 @@ function Ready({ mom, wallet, reload }: { mom: MomData & { line: NonNullable<Mom
           ) : mom.candidate && mom.home ? (
             <UnlockCard data={data} home={mom.home} candidate={mom.candidate} onOpened={reload} />
           ) : (
-            <StandbyCard data={data} />
+            <StandbyCard data={data} onChangeHome={() => setEditingHome(true)} />
           )}
         </div>
         <aside className="mom__side" aria-label="Home and nearby quakes">
@@ -178,7 +195,7 @@ function MomHome({ wallet }: { wallet: Wallet }) {
   if (mom.line === null) {
     return (
       <Frame title={WELCOME} lede={LEDE}>
-        <NoLine wallet={wallet} />
+        <NoLine wallet={wallet} onSeeded={reload} />
       </Frame>
     );
   }
