@@ -3,11 +3,17 @@
 import type { Order } from "../gaian/index.ts";
 import type { ChainPort } from "./chain.ts";
 import { toStroops } from "./stroops.ts";
+import { wait } from "./submit.ts";
 
 /** Public ids of deployments/testnet.json: whose events count. */
 export type SpendTerms = { line: string; usdcSac: string; settlement: string };
 
 export type SpendCheck = { ok: true; spendId: number } | { ok: false; reason: string };
+
+// The web sends right after the relay answers, and the RPC the server reads may be a ledger or two
+// behind the one the relay saw: a transaction it does not know yet is read again before it counts.
+const SPEND_READS = 6;
+const SPEND_READ_MS = 1_000;
 
 const fail = (reason: string): SpendCheck => ({ ok: false, reason });
 const sum = (amounts: bigint[]): bigint => amounts.reduce((total, amount) => total + amount, 0n);
@@ -29,7 +35,11 @@ export async function checkSpend(
   const expected = order.settlementAmount ? toStroops(order.settlementAmount) : null;
   if (expected === null || expected <= 0n) return fail("the order's settlementAmount is not a positive amount in whole stroops");
 
-  const transaction = await chain.transactionEvents(spendTxHash);
+  let transaction = await chain.transactionEvents(spendTxHash);
+  for (let reads = 1; transaction.status === "NOT_FOUND" && reads < SPEND_READS; reads++) {
+    await wait(SPEND_READ_MS);
+    transaction = await chain.transactionEvents(spendTxHash);
+  }
   if (transaction.status !== "SUCCESS") return fail(`the spend transaction is ${transaction.status}, not SUCCESS`);
 
   const [spent, ...others] = transaction.spent.filter(

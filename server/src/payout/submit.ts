@@ -35,7 +35,7 @@ function resultCode(errorResultXdr: string | undefined): string {
   }
 }
 
-const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+export const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** `rpc` must give up by itself: `createRpcSend` stops each call after 8 s. */
 export function createPaymentRpc(rpc: RpcSend, sleep: (ms: number) => Promise<void> = wait): PaymentRpc {
