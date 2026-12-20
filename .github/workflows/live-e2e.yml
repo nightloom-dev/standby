@@ -1,0 +1,47 @@
+name: live-e2e
+
+# AC-13 on production (e2e/ac-13.spec.ts). By hand only: it spends sandbox orders and Channels
+# fair use. Needs the repository secrets DEMO_PAYER_SECRETS and SETTLEMENT_SECRET (testnet keys).
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: Production URL
+        default: "https://standby-nu.vercel.app"
+      qr:
+        description: Sandbox merchant QR
+        default: "00020101021238600010A00000072701300006970407011697040000000000180208QRIBFTTA53037045802VN63047A5B"
+
+permissions:
+  contents: read
+
+# One run at a time: the runs share the payers' keys. A run in flight is never cancelled.
+concurrency: live-e2e
+
+jobs:
+  ac13:
+    name: AC-13 on production
+    runs-on: ubuntu-latest
+    timeout-minutes: 120 # the refund waits ~65 min
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      # scripts/seed loads .env; the keys themselves come from the environment.
+      - run: touch .env && npx playwright test e2e/ac-13.spec.ts --reporter=line
+        env:
+          LIVE: "1"
+          BASE_URL: ${{ inputs.base_url }}
+          QR: ${{ inputs.qr }}
+          DEMO_PAYER_SECRETS: ${{ secrets.DEMO_PAYER_SECRETS }}
+          SETTLEMENT_SECRET: ${{ secrets.SETTLEMENT_SECRET }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ac13
+          path: test-results/
+          if-no-files-found: ignore
