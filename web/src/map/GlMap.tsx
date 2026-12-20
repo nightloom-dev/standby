@@ -12,9 +12,10 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import { useEffect, useRef, useState } from "react";
 import type { MapQuake, QuakeMapProps, Zone } from "./types.ts";
 
-const STYLE_URL = "https://tiles.openfreemap.org/styles/dark";
-// The west Pacific rim, where the demo corridor is; closer in when mom picks her home there.
-const START = { center: [132, 14] as [number, number], zoom: 1.9 };
+const STYLE_URL = "https://tiles.openfreemap.org/styles/positron";
+// The west Pacific rim, where the demo corridor is, out to Tonga and the Kermadecs; closer in when
+// mom picks her home there.
+const START = { center: [155, -6] as [number, number], zoom: window.innerWidth < 760 ? 1.2 : 2.2 };
 const PICK_START = { center: [122.5, 11.5] as [number, number], zoom: 4.2 };
 /** About 300 m a pixel: a home zone of tens of kilometres reads well, a street does not. */
 const HOME_MAX_ZOOM = 8;
@@ -23,9 +24,25 @@ const KM_PER_DEGREE = 111.32;
 // MapLibre finds its worker next to its own file, which a bundler moves; this is the bundled copy.
 setWorkerUrl(workerUrl);
 
-/** A design token as a colour string: WebGL paint cannot read `var(--accent)`. */
+const swatch = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+
+/** A design token as an rgba() string: WebGL paint reads neither `var(--accent)` nor oklch(). */
 function token(name: string): string {
-  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  if (!swatch) return value;
+  swatch.clearRect(0, 0, 1, 1);
+  swatch.fillStyle = value;
+  swatch.fillRect(0, 0, 1, 1);
+  const [red, green, blue, alpha] = swatch.getImageData(0, 0, 1, 1).data;
+  return `rgba(${red}, ${green}, ${blue}, ${(alpha ?? 255) / 255})`;
+}
+
+/** Positron, muted into the page's neutrals: land (any background layer) is the page, water a shade under it. */
+function recolour(map: MapLibre): void {
+  for (const { id, type } of map.getStyle().layers) {
+    if (type === "background") map.setPaintProperty(id, "background-color", token("--bg"));
+  }
+  if (map.getLayer("water")) map.setPaintProperty("water", "fill-color", token("--line"));
 }
 
 function toGeoJson(quakes: MapQuake[]) {
@@ -57,30 +74,27 @@ function zoneGeoJson(zone: Zone | null | undefined) {
 
 function addZoneLayers(map: MapLibre): void {
   map.addSource("zone", { type: "geojson", data: zoneGeoJson(null) });
-  map.addLayer({ id: "zone-fill", type: "fill", source: "zone", paint: { "fill-color": token("--accent"), "fill-opacity": 0.1 } });
+  map.addLayer({ id: "zone-fill", type: "fill", source: "zone", paint: { "fill-color": token("--text"), "fill-opacity": 0.05 } });
   map.addLayer({
     id: "zone-edge",
     type: "line",
     source: "zone",
-    paint: { "line-color": token("--accent-hi"), "line-width": 1.5, "line-dasharray": [3, 2] },
+    paint: { "line-color": token("--text"), "line-width": 1.5, "line-dasharray": [3, 2] },
   });
 }
 
+/** Size is magnitude; a confirmed event is the one amber disc, large at any magnitude. */
 function addQuakeLayers(map: MapLibre): void {
   const accent = token("--accent");
-  const radius: ExpressionSpecification = ["interpolate", ["linear"], ["get", "mag"], 4.5, 5, 6, 9, 7, 14, 8.5, 22];
+  const ink = token("--text");
+  const radius: ExpressionSpecification = ["interpolate", ["linear"], ["get", "mag"], 4.5, 5, 6, 10, 7.5, 16, 8.5, 22];
   map.addSource("quakes", { type: "geojson", data: toGeoJson([]) });
   map.addLayer({
     id: "quake-halo",
     type: "circle",
     source: "quakes",
     filter: ["==", ["get", "status"], "confirmed"],
-    paint: {
-      "circle-radius": ["*", 2.4, radius],
-      "circle-color": accent,
-      "circle-opacity": 0.2,
-      "circle-blur": 0.7,
-    },
+    paint: { "circle-radius": 22, "circle-color": accent, "circle-opacity": 0.28 },
   });
   map.addLayer({
     id: "quake-dot",
@@ -88,11 +102,11 @@ function addQuakeLayers(map: MapLibre): void {
     source: "quakes",
     layout: { "circle-sort-key": ["match", ["get", "status"], "confirmed", 2, "both", 1, 0] },
     paint: {
-      "circle-radius": radius,
-      "circle-color": ["match", ["get", "status"], "confirmed", accent, "both", token("--text"), token("--bg")],
-      "circle-opacity": ["match", ["get", "status"], "usgs", 0.35, 0.95],
-      "circle-stroke-color": ["match", ["get", "status"], "usgs", token("--muted"), token("--bg")],
-      "circle-stroke-width": 1.5,
+      "circle-radius": ["match", ["get", "status"], "confirmed", 16, radius],
+      "circle-color": ["match", ["get", "status"], "confirmed", accent, "both", ink, "rgba(0, 0, 0, 0)"],
+      "circle-opacity": ["match", ["get", "status"], "both", 0.85, 1],
+      "circle-stroke-color": ["match", ["get", "status"], "confirmed", ink, "both", token("--surface"), token("--faint")],
+      "circle-stroke-width": ["match", ["get", "status"], "confirmed", 2, 1.5],
     },
   });
 }
@@ -138,6 +152,7 @@ export default function GlMap({ quakes, selectedId, onSelect, zone, onPick }: Qu
     });
     map.once("style.load", () => {
       styled = true;
+      recolour(map);
       addZoneLayers(map);
       addQuakeLayers(map);
       mapRef.current = map;
@@ -164,6 +179,33 @@ export default function GlMap({ quakes, selectedId, onSelect, zone, onPick }: Qu
   useEffect(() => {
     if (state !== "ready") return;
     mapRef.current?.getSource<GeoJSONSource>("quakes")?.setData(toGeoJson(quakes));
+  }, [quakes, state]);
+
+  // A tag beside each event that carries one: the list says the same, so the tag is hidden from
+  // assistive technology.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (state !== "ready" || !map) return;
+    const tags = quakes.flatMap((quake) => {
+      if (!quake.tag) return [];
+      const element = document.createElement("div");
+      element.className = "map__float map__tag";
+      element.setAttribute("aria-hidden", "true");
+      const title = document.createElement("b");
+      title.textContent = quake.tag.title;
+      const note = document.createElement("span");
+      note.textContent = quake.tag.note;
+      element.append(title, note);
+      // On the side of the marker with more room, so the card is not cut by the map's edge. The
+      // marker shows the world copy nearest the centre, so measure that copy too.
+      const near = quake.lon + 360 * Math.round((map.getCenter().lng - quake.lon) / 360);
+      const right = map.project([near, quake.lat]).x > map.getContainer().clientWidth / 2;
+      const marker = new Marker({ element, anchor: right ? "right" : "left", offset: [right ? -26 : 26, 0] });
+      return [marker.setLngLat([quake.lon, quake.lat]).addTo(map)];
+    });
+    return () => {
+      for (const tag of tags) tag.remove();
+    };
   }, [quakes, state]);
 
   const zoneLat = zone?.lat;

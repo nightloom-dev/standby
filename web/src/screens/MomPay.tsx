@@ -148,13 +148,14 @@ function Quote({
   return (
     <Card className="step">
       <StepTitle>
-        Pay {formatFiat(quote.fiatAmount, quote.fiatCurrency)} to {quote.beneficiaryName ?? "the merchant"}?
+        <span className="sr-only">Pay </span>
+        <span className="pay-title__fig num">{formatFiat(quote.fiatAmount, quote.fiatCurrency)}</span>
+        <span className="pay-title__to">
+          {" "}
+          to <b>{quote.beneficiaryName ?? "the merchant"}</b>?
+        </span>
       </StepTitle>
       <dl className="quote">
-        <div>
-          <dt>Merchant</dt>
-          <dd>{quote.beneficiaryName ?? "Not named by the QR"}</dd>
-        </div>
         <div>
           <dt>Rate</dt>
           <dd className="num">1 USDC = {formatFiat(quote.exchangeRate, quote.fiatCurrency)}</dd>
@@ -173,14 +174,22 @@ function Quote({
         </div>
       </dl>
       <table className="quote__shares">
-        <caption className="label">Drawn from each payer, in one transaction</caption>
+        <caption>
+          <span className="label">Drawn from each payer, in one transaction</span>
+          <span className="split" aria-hidden="true">
+            {quote.shares.map((share) => (
+              <span key={share.payer} style={{ flexGrow: Number(share.amount) }} />
+            ))}
+          </span>
+        </caption>
         <tbody>
           {quote.shares.map((share) => (
             <tr key={share.payer}>
               <th scope="row">
+                <span className="split__swatch" aria-hidden="true" />
                 <AddressLink address={share.payer} names={data.names} />
               </th>
-              <td className="num">{formatUsdc(share.amount, 7)} USDC</td>
+              <td className="num">{formatUsdc(share.amount, 7)}</td>
             </tr>
           ))}
         </tbody>

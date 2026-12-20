@@ -47,7 +47,7 @@
   padding: 0.125rem 0.4375rem;
   border-radius: var(--radius-sm);
   background: var(--warn);
-  color: var(--on-accent);
+  color: var(--surface);
   font: 700 var(--text-xs) / 1.4 var(--font-mono);
   letter-spacing: 0.1em;
 }

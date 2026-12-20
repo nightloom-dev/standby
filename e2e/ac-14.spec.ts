@@ -8,7 +8,7 @@ import { expectNoGraveViolations, mapsDrawn, open } from "./checks.ts";
 // it shows a map (mom's first step, the wallet, has none).
 const SCREENS = [
   { path: "/", loaded: ".quake", map: true },
-  { path: "/line/1", loaded: ".payer", map: false },
+  { path: "/line/1", loaded: ".payer", map: true },
   { path: "/mom", loaded: ".step-title", map: false },
 ];
 
