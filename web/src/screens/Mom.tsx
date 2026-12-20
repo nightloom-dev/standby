@@ -1,5 +1,5 @@
 // `/mom`: mom's phone, mobile first. A passkey wallet, her home on this phone, then her line:
-// on standby, a quake near home to prove, or open to pay a merchant QR. The map beside it is the
+// on standby, a confirmed quake near home, or open to pay a merchant QR. The map beside it is the
 // only one that ever draws her home.
 import { ArrowRight, LockOpen, Moon } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";

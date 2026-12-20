@@ -4,10 +4,12 @@
 // /api/pay/send, GET /api/pay/:orderId.
 import { createHash, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { rpc as stellarRpc } from "@stellar/stellar-sdk";
 import { z } from "zod";
 // Relative path, not the package name: the Vercel Node builder compiles each .ts file to
 // .js in place, so a package whose "exports" points at a .ts file does not load there.
 import { feedQuerySchema, type ErrorCode, type Health } from "../../packages/api/src/index.ts";
+import { createLineChain, createQuakeChain, usdcBalance, watcherKey } from "./chain/index.ts";
 import { createFeed } from "./feed/index.ts";
 import { createGaian } from "./gaian/index.ts";
 import { chainNotDeployed, createPaymentRpc, createPayout, createSettlementSigner, type PayoutDeps } from "./payout/index.ts";
@@ -24,6 +26,8 @@ export type Deps = WatchDeps & {
   /** TICK_TOKEN. Unset, the tick route refuses every call. */
   tickToken: string | undefined;
   contractIds: () => Promise<ContractIds>;
+  /** `usdc.balance(settlement)` in stroops; absent or null while nothing is deployed. */
+  settlementUsdc?: (() => Promise<string>) | null;
   relay: RelayDeps;
   payout: PayoutDeps;
 };
@@ -33,7 +37,7 @@ const DEPLOYMENTS_FILE = new URL("../../deployments/testnet.json", import.meta.u
 /** The public ids the server uses from deployments/testnet.json; all null until the first deploy writes it. */
 export async function readDeployment(
   file: URL = DEPLOYMENTS_FILE,
-): Promise<ContractIds & SendAllowList & { usdcSac: string | null; settlement: string | null }> {
+): Promise<ContractIds & SendAllowList & { usdcSac: string | null; settlement: string | null; watchers: { usgs: string | null; emsc: string | null } }> {
   let ids: Record<string, unknown> = {};
   try {
     ids = JSON.parse(await readFile(file, "utf8"));
@@ -42,7 +46,9 @@ export async function readDeployment(
   }
   const id = (value: unknown): string | null => (typeof value === "string" ? value : null);
   const smartAccount = ids.smartAccount as { accountWasmHash?: unknown; webauthnVerifier?: unknown } | undefined;
+  const watchers = ids.watchers as { usgs?: unknown; emsc?: unknown } | undefined;
   return {
+    watchers: { usgs: id(watchers?.usgs), emsc: id(watchers?.emsc) },
     line: id(ids.line),
     quakeRegistry: id(ids.quakeRegistry),
     accountWasmHash: id(smartAccount?.accountWasmHash),
@@ -65,8 +71,10 @@ async function latestLedger(rpc: RpcSend): Promise<number> {
 
 async function health(deps: Deps): Promise<Response> {
   let ledger: number;
+  let settlementUsdc: string | null;
   try {
     ledger = await latestLedger(deps.rpc);
+    settlementUsdc = (await deps.settlementUsdc?.()) ?? null;
   } catch (cause) {
     const reason = cause instanceof Error ? cause.message : String(cause);
     return errorResponse(502, "UPSTREAM", reason);
@@ -75,9 +83,7 @@ async function health(deps: Deps): Promise<Response> {
     network: "testnet",
     latestLedger: ledger,
     ...(await deps.contractIds()),
-    // Note: always null. `usdc.balance(settlement)` is a chain read, and the chain port of
-    // server/payout has no implementation before the contracts and bindings exist; fill it in then.
-    settlementUsdc: null,
+    settlementUsdc,
   };
   return Response.json(body);
 }
@@ -166,10 +172,18 @@ export function allowedOriginFrom(env: Record<string, string | undefined>): stri
   return env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${env.VERCEL_PROJECT_PRODUCTION_URL}` : undefined;
 }
 
+const rpcUrl = process.env.STELLAR_RPC_URL || DEFAULT_RPC_URL;
+const server = new stellarRpc.Server(rpcUrl, { timeout: 8_000 });
+const { line, quakeRegistry, usdcSac, settlement, watchers } = await readDeployment();
+const usgs = watcherKey(process.env.WATCHER_USGS_SECRET, watchers.usgs);
+const emsc = watcherKey(process.env.WATCHER_EMSC_SECRET, watchers.emsc);
+// The settlement seed is read here, once, and lives only inside the signer.
+const settlementKey = createSettlementSigner(process.env.SETTLEMENT_SECRET);
+
 const { GAIAN_API_KEY: gaianKey, GAIAN_API_SECRET: gaianSecret } = process.env;
 
 export const handle: (request: Request) => Promise<Response> = createHandler({
-  rpc: createRpcSend(process.env.STELLAR_RPC_URL || DEFAULT_RPC_URL),
+  rpc: createRpcSend(rpcUrl),
   // The dev runner sets ALLOWED_ORIGIN to the Vite origin.
   allowedOrigin: allowedOriginFrom(process.env),
   tickToken: process.env.TICK_TOKEN || undefined,
@@ -184,20 +198,16 @@ export const handle: (request: Request) => Promise<Response> = createHandler({
   },
   fetch,
   now: Date.now,
-  // Note: always null, so the feed shows nothing confirmed and the tick answers 502. When
-  // packages/chain has the registry bindings: build the port from deployments/testnet.json and
-  // the two watcher secrets, and keep null while that file names no registry.
-  quakeChain: null,
+  quakeChain: quakeRegistry ? createQuakeChain({ server, rpcUrl, registry: quakeRegistry, watchers: { usgs, emsc } }) : null,
+  settlementUsdc: usdcSac && settlement ? () => usdcBalance(server, rpcUrl, usdcSac, settlement) : null,
   payout: {
     gaian: gaianKey && gaianSecret ? createGaian({ apiKey: gaianKey, apiSecret: gaianSecret }) : null,
     gaianUserId: process.env.GAIAN_USER_ID || undefined,
-    // The contracts are not on testnet and packages/chain does not exist yet: every chain call
-    // fails, so the pay routes answer 500 INTERNAL. The bindings replace this one line.
-    chain: chainNotDeployed,
+    // Without a deployment every chain call fails, so the pay routes answer 500 INTERNAL.
+    chain: line && settlement ? createLineChain({ server, rpcUrl, line, settlement, source: usgs, key: settlementKey }) : chainNotDeployed,
     deployment: readDeployment,
     // The payment goes straight to STELLAR_RPC_URL, not through the /api/rpc allow-list.
-    payments: createPaymentRpc(createRpcSend(process.env.STELLAR_RPC_URL || DEFAULT_RPC_URL)),
-    // The settlement seed is read here, once, and lives only inside the signer.
-    sign: createSettlementSigner(process.env.SETTLEMENT_SECRET),
+    payments: createPaymentRpc(createRpcSend(rpcUrl)),
+    sign: settlementKey,
   },
 });

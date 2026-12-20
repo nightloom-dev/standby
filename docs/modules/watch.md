@@ -35,7 +35,7 @@ type QuakeChain = {
 
 - `status`: an id that is missing from the map has nothing stored. `txHash` is `null` when the quake is not confirmed or the RPC no longer serves the `confirmed` event.
 - `attest`: signs with the watcher of `reading.feed`, submits, waits for the result and resolves with the transaction hash. It rejects when the transaction fails or does not land. `reading` is the quake core's `Reading`; `time_ms` is a JS number, so the adapter turns it into a `bigint` for the binding.
-- `Deps.quakeChain` is `null` while no registry is deployed. `handle` wires `null` today, because `packages/chain` has no bindings yet.
+- `Deps.quakeChain` is `null` while `deployments/testnet.json` names no `quakeRegistry`. Otherwise `handle` wires `createQuakeChain` (`server/src/chain`): `status` reads the registry's `Readings` and `Quake` storage entries with `getLedgerEntries`, `txHash` comes from the `confirmed` events, and `attest` is signed by `WATCHER_USGS_SECRET` or `WATCHER_EMSC_SECRET`, only when it is the key of that watcher in the deployment.
 
 **One tick.**
 
@@ -70,12 +70,8 @@ A second tick sends nothing new: step 4 finds every reading stored. A tick that 
 
 **Schedule.** `.github/workflows/watch.yml` runs every 5 minutes and by hand. It posts to `<PROD_URL>/api/watch/tick` with the token and prints the answer. `PROD_URL` is a repository variable, `TICK_TOKEN` a secret. When either is missing the run ends green with a notice. A run fails when the route does not answer 2xx.
 
-**Unverified until the contracts are deployed.**
+**Not verified.**
 
-- No implementation of `QuakeChain` exists. Nothing here has run against the registry: AC-02 is covered at unit level with a fake registry only.
+- `attest` has not been sent from this code: no watcher secret was at hand. Its adapter has run against no registry.
 - How long one `attest` takes, and so whether 4 fit into the hosting function's time. One new quake needs two transactions in a row, about 10 s, which is the whole design budget of server-api.md §1. The function's limit must allow more, or `MAX_ATTESTS_PER_TICK` must go down.
-- How the adapter finds `txHash` (the `confirmed` event) and for how long the RPC serves it.
-- The check that the watcher secrets match `deployments/testnet.json` (config.md §1) belongs to the adapter and is not written.
-- `watch.yml` has not run: the repository has no `PROD_URL` and no deployed registry.
-
-**Tests.** `npx vitest run server/src/watch`. Fake `fetch`, a fixed clock and a registry in memory; the feeds are the recorded ones of `server/src/quake/fixtures/`.
+- `txHash` is `null` once the RPC drops the `confirmed` event (about 7 days).

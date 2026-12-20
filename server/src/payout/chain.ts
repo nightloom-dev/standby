@@ -1,6 +1,6 @@
 // The chain port: every read and write of the `line` contract that the pay flow needs
-// (docs/architecture/contracts/line.md). The contracts and their bindings (packages/chain) are not
-// on testnet yet, so the router wires `chainNotDeployed`; the bindings implement this type later.
+// (docs/architecture/contracts/line.md). server/src/chain implements it on the packages/chain
+// bindings; without a deployment the router wires `chainNotDeployed`.
 //
 // Units: every amount is stroops (7 decimals) as a bigint. Ids are the contract's u32 ids. Addresses
 // and contract ids are strkeys (G…, C…). Transaction hashes are 64 lower-case hex characters.
@@ -39,10 +39,7 @@ export type ChainPort = {
   /** RPC `getTransaction(txHash)` with its `spent` and `transfer` events decoded. */
   transactionEvents(txHash: string): Promise<TransactionEvents>;
 
-  /**
-   * The spend whose `spent` event from the `line` contract carries this `order_ref`
-   * (filter `[spent, *]`, line.md §7); the lowest `spend_id` if several; null if none.
-   */
+  /** The first spend of this `order_ref`, from the `line` contract's `Order(order_ref)` entry (line.md §8); null if none. */
   spendByOrderRef(orderRef: string): Promise<number | null>;
 
   /** `line.spend_of(spend_id).status`; null when the contract answers `NotFound`. */
