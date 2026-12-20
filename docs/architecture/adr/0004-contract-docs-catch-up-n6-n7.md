@@ -1,6 +1,6 @@
 # ADR-0004: contract docs catch up with N6/N7: line order_ref once, 8 payers; DEPLOY_SECRET
 
-- Статус: proposed
+- Статус: accepted (unwinned approve in standby-wisp-fn7, 2026-12-20 07:40Z)
 - Дата: 2026-12-20
 - Машина/автор: naezo
 - Задача: standby-3co.12 (хвост ревью N6), standby-3co.16 (хвост ревью N7)
