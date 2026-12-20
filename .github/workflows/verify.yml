@@ -1,15 +1,19 @@
 name: verify
 # Полный verify — здесь, на каждый push любой ветки: воркер пушит ветку после `verify --fast`,
 # ревьюер и scripts/land берут результат по SHA (`scripts/hydrate ci`). Проверка "verify" нужна для main.
+# merge_group: очередь мержа GitHub гоняет verify на main + PR из очереди (ветки gh-readonly-queue/…; push их
+# не гоняет второй раз). Группы очереди не отменяются: отмена = красная проверка = PR выпадает из очереди.
 # deploy.yml идёт после зелёного прогона этого workflow на main (по имени "verify").
 on:
   push:
+    branches-ignore: ['gh-readonly-queue/**']
+  merge_group:
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
   group: verify-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.event_name != 'merge_group' }}
 jobs:
   verify:
     runs-on: ubuntu-latest
