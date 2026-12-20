@@ -6,9 +6,11 @@
 // It spends sandbox orders and Channels fair use, so it never runs on push. By hand, or from a
 // workflow_dispatch job, at each milestone:
 //   LIVE=1 BASE_URL=https://<production host> QR='<sandbox merchant QR>' npx playwright test e2e/ac-13.spec.ts
-// Needs, besides the deployed contracts and live watchers: `scripts/seed --recipient <address>`
-// makes a replay line (since = now − 7 d) for that wallet with three payers holding test USDC
-// and allowances (N7), and at least one confirmed quake in the last 7 days.
+// Needs, besides the deployed contracts and live watchers, at least one confirmed quake in the
+// last 7 days. The spec runs `scripts/seed --recipient <address>` itself: a replay line
+// (since = now − 7 d) for that wallet with three payers holding test USDC and allowances. The
+// machine running the spec needs DEMO_PAYER_SECRETS (three seeds) and SETTLEMENT_SECRET in the
+// repo's .env; both are naezo's (N7), and without them the run stops at the seed step.
 import { execFileSync } from "node:child_process";
 import { expect, test } from "@playwright/test";
 import { addVirtualAuthenticator } from "./passkey.ts";
