@@ -1,5 +1,5 @@
 import { Keypair, Networks, Transaction, xdr } from "@stellar/stellar-sdk";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { paySendResponseSchema } from "../../../packages/api/src/index.ts";
 import { GaianError, type Order, type OrderStatus } from "../gaian/index.ts";
 import { makeDeps, makeWorld, NOW_S, ORDER_ID, read, SPEND_TX } from "./fixtures/world.ts";
@@ -81,12 +81,22 @@ describe("POST /api/pay/send", () => {
       // Not the spend the status route settles: an earlier spend carries the same order_ref.
       ({ chain }) => chain.spendByOrderRef.mockResolvedValue(6),
     ];
+    // Fake timers: a transaction the RPC does not know is read again for a few seconds.
+    vi.useFakeTimers();
+    const log = vi.spyOn(console, "warn").mockImplementation(() => {});
     for (const arrange of cases) {
       const flow = setup();
       arrange(flow);
-      expect(await flow.send()).toEqual(failure(409, "SPEND_MISMATCH"));
+      const answer = flow.send();
+      await vi.runAllTimersAsync();
+      expect(await answer).toEqual(failure(409, "SPEND_MISMATCH"));
       expectNothingSigned(flow);
     }
+    // The log names the order, the spend transaction and the check that refused it.
+    expect(log).toHaveBeenCalledTimes(cases.length);
+    expect(log).toHaveBeenCalledWith(`payout: order ${ORDER_ID}, spend ${SPEND_TX} refused: the spend transaction is FAILED, not SUCCESS`);
+    log.mockRestore();
+    vi.useRealTimers();
   });
 
   it("answers XDR_MISMATCH, and signs nothing, when Gaian's transaction is not this order's payment", async () => {

@@ -56,7 +56,6 @@ describe("checkSpend", () => {
 
   it.each<[string, TransactionEvents, string]>([
     ["a failed transaction", { ...spendEvents(), status: "FAILED" }, "FAILED"],
-    ["a transaction the RPC does not know", { status: "NOT_FOUND", spent: [], transfers: [] }, "NOT_FOUND"],
     ["no spent event", withSpent(), "exactly one spent event"],
     ["a spent event for another order", withSpent({ ...spent, orderRef: "ord_2" }), "exactly one spent event"],
     ["a spent event of a look-alike contract", withSpent({ ...spent, contractId: otherToken }), "exactly one spent event"],
@@ -89,6 +88,29 @@ describe("checkSpend", () => {
       expect(await result).toMatchObject({ ok: false });
     },
   );
+
+  const unknown: TransactionEvents = { status: "NOT_FOUND", spent: [], transfers: [] };
+
+  it("reads again while the RPC does not know the transaction yet, and passes once it does", async () => {
+    vi.useFakeTimers();
+    // The first read is made as `run` starts the check.
+    const { chain, result } = run(unknown);
+    chain.transactionEvents.mockResolvedValueOnce(unknown).mockResolvedValue(spendEvents());
+    await vi.runAllTimersAsync();
+    expect(await result).toEqual({ ok: true, spendId: 7 });
+    expect(chain.transactionEvents).toHaveBeenCalledTimes(3);
+    vi.useRealTimers();
+  });
+
+  it("rejects a transaction the RPC still does not know after 5 s", async () => {
+    vi.useFakeTimers();
+    const { chain, result } = run(unknown);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await result).toMatchObject({ ok: false, reason: expect.stringContaining("NOT_FOUND") });
+    expect(chain.transactionEvents).toHaveBeenCalledTimes(6);
+    expect(chain.spendStatus).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
 
   it("rejects, and does not answer, when the chain cannot be read", async () => {
     const chain = {

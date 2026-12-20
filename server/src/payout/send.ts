@@ -27,7 +27,11 @@ export async function paySend(flow: Flow, { orderId, spendTxHash }: PaySendReque
 
   // 2. The spend on-chain is this order's spend, in full, still pending, and the one step 6 settles.
   const spend = await checkSpend(chain, terms, spendTxHash, order).catch(orUpstream("Reading the spend"));
-  if (!spend.ok) throw new PayoutError("SPEND_MISMATCH", spend.reason);
+  if (!spend.ok) {
+    // The web shows only the code: without this line the deployment's log cannot tell the checks apart.
+    console.warn(`payout: order ${orderId}, spend ${spendTxHash} refused: ${spend.reason}`);
+    throw new PayoutError("SPEND_MISMATCH", spend.reason);
+  }
 
   // 3. Gaian's transaction is exactly this order's payment.
   if (!checked.ok) throw new PayoutError("XDR_MISMATCH", checked.reason);

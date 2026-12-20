@@ -46,7 +46,7 @@ type ChainPort = {
 **`POST /api/pay/send`** → `PaySendResponse`. In this order; nothing is signed before step 4:
 
 1. Gaian `order(orderId)`. Unknown → 404 `NOT_FOUND`. If Gaian's XDR passes the checks of step 3 and `getTransaction(hash)` is `SUCCESS`, an earlier request already paid: go straight to step 5, whatever the spend has become since (a repeat after settle answers the landed hash). Nothing is signed.
-2. Spend checks (`spend.ts`), any failure → 409 `SPEND_MISMATCH`: `getTransaction(spendTxHash)` is `SUCCESS`; exactly one `spent` event from the deployment's `line` with `order_ref = orderId`; its shares sum to `settlementAmount × 10^7`; the `transfer` events of the deployment's `usdcSac` into `settlement` sum to the same; `spendByOrderRef(orderId)` is this `spend_id` (the spend step 6 will settle); `spend_of(spend_id)` is `Pending`. Integer stroops only.
+2. Spend checks (`spend.ts`), any failure → 409 `SPEND_MISMATCH`: `getTransaction(spendTxHash)` is `SUCCESS` (`NOT_FOUND`: re-read for 5 s); exactly one `spent` event from the deployment's `line` with `order_ref = orderId`; its shares sum to `settlementAmount × 10^7`; the `transfer` events of the deployment's `usdcSac` into `settlement` sum to the same; `spendByOrderRef(orderId)` is this `spend_id` (step 6 settles it); `spend_of(spend_id)` is `Pending`.
 3. XDR checks (`xdr.ts`, pure; their result is the one of step 1), any failure → 409 `XDR_MISMATCH`:
    1. the order has `encodedTransaction`, `depositAddress`, `memo`, `tokenAddress`, `settlementAmount` (none null or empty), and `settlementAmount` is a positive whole number of stroops;
    2. `encodedTransaction` decodes and is canonical base64 (re-encoding gives the same string), so the bytes checked are the bytes signed;
