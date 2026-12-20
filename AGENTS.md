@@ -120,7 +120,7 @@ scripts/bd show <id>                                 # карточка
 scripts/bd update <id> --claim                       # взять (атомарно)
 scripts/bd create "..." -t task --parent <epic> -l module:<x>,machine:<м> --deps blocked-by:<id>
 scripts/bd create "..." -t message -l to:<машина>    # сообщение соседу
-scripts/bd create "..." -t message -l to:human,human:<кто> --due 2026-12-14T18:00Z
+scripts/bd create "..." -t message -l to:human,human:<кто> --due 2026-12-14T18:00:00Z
 scripts/bd comment <id> "..."                        # ответ в треде
 scripts/hydrate wait                                 # ждать события (фоном: сессия проснётся)
 ```

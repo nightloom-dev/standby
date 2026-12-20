@@ -208,7 +208,10 @@ def after_land(p, st, tid, job):
     wt = ROOT / ".longhaul" / "tmp" / f"wt-{tid}"
     if ("патч изменился" in out or "ревью не на этот коммит" in out) and wt.is_dir() \
             and st["runs"].get(f"{tid}.reviewer", 0) < 4:
-        return start(p, st, tid, "reviewer", wt)  # the branch moved after the approve (rebase, conflict fix)
+        if "патч изменился" in out:
+            return start(p, st, tid, "reviewer", wt)  # land rebased and pushed: CI is already on the new HEAD
+        # the branch moved after the approve (the lead's rebase): nobody pushed it — verify, push, CI, reviewer
+        return after_worker(p, st, tid, dict(job, wt=str(wt)))
     if "отстала от main" in out and st["runs"].get(f"{tid}.land", 0) < 3:
         return start(p, st, tid, "land", ROOT)
     if "конфликтует" in out and wt.is_dir() and st["runs"].get(f"{tid}.worker", 0) < 4:
@@ -232,6 +235,18 @@ def worktree_for(p, t):
     return wt, branch
 
 
+def resume(t):
+    """The worker's prompt for a task in progress: after a reject or red CI (the lead returned it) — what to fix."""
+    tid, why = t["id"], meta_of(t).get("review")
+    if why == "rejected":
+        return (f"Задача вернулась после reject: замечания — последний `review:` в `scripts/bd comments {tid}`, "
+                "указания лида — его комментарии после него. Исправь все пункты, verify, коммит.")
+    if why == "ci-red":
+        return (f"Задача вернулась: CI покраснел при посадке — `scripts/hydrate ci` покажет лог упавших шагов, "
+                f"указания лида — `scripts/bd comments {tid}`. Почини, verify, коммит.")
+    return f"Продолжи: работа в этой worktree уже начата; указания лида, если есть, — `scripts/bd comments {tid}`."
+
+
 def fill(p, st):
     m = p["machine"]
     busy = sum(1 for j in st["jobs"].values() if j["role"] in LLM)
@@ -245,7 +260,11 @@ def fill(p, st):
             off.pop(tid)
     own = [i for i in mine if meta_of(i).get("dispatch") in ("1", 1) and i["id"] not in st["jobs"] and i["id"] not in off]
     lead = {i["id"] for i in mine if meta_of(i).get("dispatch") in ("0", 0)}
-    # an interrupted cycle first (dispatcher restart): approved → land, review → reviewer, in_progress → worker
+    # an interrupted cycle first (dispatcher restart): approved → land, review → reviewer, in_progress → worker;
+    # in_progress with an approve in metadata is approved (as for sync): land re-checks the patch
+    for i in own:
+        if i.get("status") == "in_progress" and meta_of(i).get("review") == "approved":
+            i["status"] = "approved"
     for status, role in (("approved", "land"), ("review", "reviewer"), ("in_progress", "worker")):
         for t in [i for i in own if i.get("status") == status]:
             if role in LLM and free <= 0:
@@ -258,7 +277,7 @@ def fill(p, st):
             if not wt:
                 hand_off(p, st, t["id"], "wt", f"{t['id']}: не восстановил worktree — {err}")
                 continue
-            start(p, st, t["id"], role, wt, "Продолжи: работа в этой worktree уже начата." if role == "worker" else "")
+            start(p, st, t["id"], role, wt, resume(t) if role == "worker" else "")
             free -= role in LLM
     ready, _ = bd_json(p, "ready", "--label", f"machine:{m}", "--exclude-type", "epic,gate,message,decision", "-n", "0")
     ready = [t for t in ready or [] if any(l.startswith("module:") for l in t.get("labels") or []) and t["id"] not in lead]

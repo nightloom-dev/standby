@@ -645,6 +645,13 @@ def review(task_id):
            "Проверка: " + ("`scripts/hydrate ci` — ждёт CI на этом SHA (полный verify там); красный = reject. "
                            "Локальный verify не гоняй." if mode == "ci" else
                            "`scripts/verify` (на этом коммите он, скорее всего, уже зелёный — ответ из кэша).")]
+    notes = read(ROOT / ".longhaul" / "worker-notes.md").strip()  # rules of the machine bind the reviewer too
+    if notes:
+        out += ["", "## Заметки проекта (`.longhaul/worker-notes.md` — правила и для ревьюера)", notes, ""]
+    tails = open_tails(p, task_id)
+    if tails:
+        out.append("Открытые хвосты этой задачи — не заводи их снова (в вердикте: `- хвост: уже есть <id>`): "
+                   + "; ".join(f"{i} «{text[:80]}»" for i, text in tails))
     n = diff_lines(base, head) if base else 0
     if n > 400:
         out.append(f"⚠ Дифф {n} строк > 400: проверь, не стоит ли резать; хвосты — отдельными задачами.")
@@ -682,6 +689,23 @@ TAIL = re.compile(r"^\s*[-*]\s*хвост[^:]*:\s*(.+)$", re.I | re.M)
 TAIL_DONE = re.compile(r"уже\s+(завед|есть|создан)|не\s+завожу|дубль", re.I)  # a line about an existing tail
 
 
+def open_tails(p, task_id):
+    """Open review tails of a task: [(id, text)] — verdict files them with the description «Хвост ревью <id>: …»."""
+    head = f"Хвост ревью {task_id}: "
+    data, _ = bd_json(p, "list", "--label", "review-tail", "--status", "open,in_progress", "-n", "0")
+    return [(i["id"], i["description"][len(head):]) for i in data or []
+            if (i.get("description") or "").startswith(head)]
+
+
+def same_tail(a, b):
+    """A re-review repeats a tail in other words: shared word stems — at least 2 and half of the shorter text."""
+    # ponytail: stem overlap tuned on openui-rive tails (repeats ≥ 0.53, distinct ≤ 0.48); misses a tail
+    # retold in another language — then the dispatcher runs both, as before
+    a, b = ({w[:4] for w in re.findall(r"\w{3,}", t.lower())} for t in (a, b))
+    n = len(a & b)
+    return n >= 2 and n >= min(len(a), len(b)) / 2
+
+
 def verdict(task_id, kind, sha, notes):
     """The reviewer writes its verdict: status, review, review_sha, rejects, comment, tails (discovered-from)."""
     p = load_profile()
@@ -711,9 +735,12 @@ def verdict(task_id, kind, sha, notes):
     labels = [l for l in t.get("labels") or [] if l.startswith(("module:", "machine:"))] + ["review-tail"]
     tails = []
     known = re.compile(rf"\b{re.escape(task_id.rsplit('-', 1)[0])}-[a-z0-9]+(\.\d+)*\b")
-    for text in TAIL.findall(notes):
-        if known.search(text) or TAIL_DONE.search(text):  # refers to a tail that exists: no new task
-            tails.append(f"не завожу (уже есть): {text.strip()[:60]}")
+    found = TAIL.findall(notes)
+    have = open_tails(p, task_id) if found else []  # a second reject repeats the tails of the first one
+    for text in found:
+        dup = next((i for i, old in have if same_tail(text, old)), "")
+        if known.search(text) or TAIL_DONE.search(text) or dup:  # refers to a tail that exists: no new task
+            tails.append(f"не завожу (уже есть{' ' + dup if dup else ''}): {text.strip()[:60]}")
             continue
         args = ["create", text.strip()[:120], "-t", "task", "-l", ",".join(labels), "--deps", f"discovered-from:{task_id}",
                 "-d", f"Хвост ревью {task_id}: {text.strip()}", "--silent"]
