@@ -42,7 +42,9 @@ export async function checkSpend(
     (event) => event.contractId === terms.line && event.orderRef === orderId,
   );
   if (!spent || others.length > 0) return fail("the transaction does not hold exactly one spent event of the line contract for this order");
-  if (sum(spent.shares.map((share) => share.amount)) !== amount) return fail("the shares do not add up to the payment's amount");
+  const shared = sum(spent.shares.map((share) => share.amount));
+  // Both numbers go into the reason: a bare "do not add up" left AC-08 on prod undiagnosable.
+  if (shared !== amount) return fail(`the shares add up to ${shared} stroops, not to the payment's amount of ${amount}`);
 
   const arrived = transaction.transfers.filter((transfer) => transfer.contractId === terms.usdcSac && transfer.to === terms.settlement);
   if (sum(arrived.map((transfer) => transfer.amount)) !== amount) {
