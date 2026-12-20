@@ -57,6 +57,7 @@ Contract ids come from `deployments/testnet.json`; nothing else is needed to tal
 - We run both watchers in the demo. EMSC sometimes republishes a USGS event (field `auth: "NEIC"`), so the two feeds are not always independent.
 - `unlock` does not check a zero-knowledge proof today: the registry quorum and the line's rule open it. The zone proof is in the Roadmap.
 - A **REPLAY** label on screen marks a real past event replayed on testnet, not a live one.
+- The live run pays Gaian's documented VietQR test merchant, so the sandbox quote is in VND. Whether the sandbox accepts a QR Ph string is still untested (Day-1 check 1b); the product targets QR Ph payouts in PHP.
 - Refunds after a failed payout come from the settlement account's float: Gaian keeps the USDC after a failed payout (Day-1 check 1c).
 
 ## Roadmap
