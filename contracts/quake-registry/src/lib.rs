@@ -6,6 +6,11 @@ use soroban_sdk::{
 
 /// 30 days of ledgers (5 s each).
 const TTL: u32 = 30 * 17_280;
+/// standby-02l: extend to more than the threshold, so a simulation and the execution one ledger
+/// later see the same TTL work (see contracts/line/src/store.rs).
+// ponytail: once a day per entry the threshold crossing can still fall between the simulation and
+// the execution (one-ledger window); a retry re-simulates.
+const TTL_EXTEND_TO: u32 = TTL + 17_280;
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -86,7 +91,7 @@ impl QuakeRegistry {
         s.set(&Key::Admin, &admin);
         s.set(&Key::Watchers, &watchers);
         s.set(&Key::Threshold, &threshold);
-        s.extend_ttl(TTL, TTL);
+        s.extend_ttl(TTL, TTL_EXTEND_TO);
     }
 
     pub fn attest(env: Env, watcher: Address, reading: Reading) -> Result<(), Error> {
@@ -129,12 +134,12 @@ impl QuakeRegistry {
                 return Err(Error::Disagree);
             }
             store.set(&skey, &reading.quake_id);
-            store.extend_ttl(&skey, TTL, TTL);
+            store.extend_ttl(&skey, TTL, TTL_EXTEND_TO);
             stored.push_back(reading.clone());
         }
         store.set(&rkey, &stored);
-        store.extend_ttl(&rkey, TTL, TTL);
-        inst.extend_ttl(TTL, TTL);
+        store.extend_ttl(&rkey, TTL, TTL_EXTEND_TO);
+        inst.extend_ttl(TTL, TTL_EXTEND_TO);
         Attested {
             quake_id: reading.quake_id.clone(),
             feed: reading.feed.clone(),
@@ -155,7 +160,7 @@ impl QuakeRegistry {
                 mag_x10: p.mag_x10,
             };
             store.set(&qkey, &quake);
-            store.extend_ttl(&qkey, TTL, TTL);
+            store.extend_ttl(&qkey, TTL, TTL_EXTEND_TO);
             Confirmed {
                 quake_id: reading.quake_id,
                 quake,
