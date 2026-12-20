@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Longhaul single gate. Exit 0 = green. Done is decided by this exit code, not by an agent's words.
 
-  scripts/verify                 all checks
-  scripts/verify --fast          worker's local set: file checks + steps with `fast` (lint, typecheck, module tests);
-                                 the rest runs in CI on the pushed branch (verify = "ci"; there a worker branch
-                                 outside CI ($CI unset) always gets this set)
+  scripts/verify                 all checks; with verify = "ci" outside CI ($CI unset) — the --fast set on any
+                                 branch: the full run (dev server, Playwright) is the CI run on the pushed SHA
+  scripts/verify --fast          local set: file checks + steps with `fast` (lint, typecheck, module tests)
+  scripts/verify --local         the full run here even with verify = "ci" — for a human (guard.py denies it to Claude)
   scripts/verify --only a,b      only these checks
   scripts/verify --skip a,b      all except these
   scripts/verify --force         run even if this clean commit is already green (cache by SHA)
@@ -367,9 +367,10 @@ def main(argv):
     if "--skip" in argv:
         skip = set(argv[argv.index("--skip") + 1].split(","))
     fast = "--fast" in argv
-    if not fast and not CI and worker_branch(current_branch()) and verify_mode() == "ci":
+    if not fast and not CI and "--local" not in argv and verify_mode() == "ci":
         fast = True  # a full run starts a dev server and Playwright: 75 Chromium processes, 101 °C on a laptop
-        print("verify = ci: на ветке воркера — набор --fast, полный verify — в CI на этом SHA")
+        print("verify = ci: здесь набор --fast, полный verify — в CI на этом SHA (`scripts/hydrate ci`); "
+              "`--local` — полный здесь, только человеку")
     head = git("rev-parse", "-q", "--verify", "HEAD")
     clean = bool(head) and not git("status", "--porcelain")
     evidence = common_dir() / "longhaul" / "verify"

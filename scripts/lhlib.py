@@ -3,6 +3,7 @@ import fcntl
 import json
 import os
 import re
+import signal
 import subprocess
 import time
 import tomllib
@@ -162,6 +163,67 @@ def dispatcher_running():
             return True
         fcntl.flock(fh, fcntl.LOCK_UN)
     return False
+
+
+def reap(where, deleted=False):
+    """Stop (TERM, after 3 s KILL) this user's processes whose cwd is inside `where` (a dir, or a name prefix like
+    `.../tmp/wt-`), with their descendants: dev servers and browsers outlive the agent that started them.
+    deleted=True: only those whose cwd was removed (`… (deleted)`). Only inside `.longhaul/tmp/` (never the main
+    checkout); never this process, its ancestors, or a `claude` session. No /proc (macOS) — nothing. Returns the count."""
+    prefix = str(where) if str(where).endswith(("/", "-")) else f"{where}/"
+    if "/.longhaul/tmp/" not in prefix or not Path("/proc/self/stat").exists():
+        return 0
+    uid, kids, hit, spare = os.getuid(), {}, set(), set()
+    for d in Path("/proc").iterdir():
+        if not d.name.isdigit():
+            continue
+        try:
+            if d.stat().st_uid != uid:
+                continue
+            cwd = os.readlink(d / "cwd")
+            argv = (d / "cmdline").read_bytes().split(b"\0")[:2]
+        except (OSError, ValueError, IndexError):
+            continue
+        pid = int(d.name)
+        kids.setdefault(_stat(pid)[1], []).append(pid)
+        if any(os.path.basename(a) == b"claude" or b"claude-code" in a for a in argv):
+            spare.add(pid)  # a lead's (or anyone's) session; the dispatcher stops its own agents by timeout
+        gone = cwd.endswith(" (deleted)")
+        path = cwd[:-len(" (deleted)")] if gone else cwd
+        if (gone or not deleted) and (path + "/").startswith(prefix):
+            hit.add(pid)
+    pid = os.getpid()
+    while pid > 1 and pid not in spare:  # this process and its ancestors (land run by a shell in that worktree)
+        spare.add(pid)
+        pid = _stat(pid)[1]
+    todo, victims = list(hit - spare), set()
+    while todo:
+        p = todo.pop()
+        if p not in victims and p not in spare:
+            victims.add(p)
+            todo += kids.get(p, [])
+    left = victims
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        for p in left:
+            try:
+                os.kill(p, sig)
+            except OSError:
+                pass
+        for _ in range(30):
+            left = {p for p in left if _stat(p)[0] not in "ZX"}
+            if not left:
+                break
+            time.sleep(0.1)
+    return len(victims)
+
+
+def _stat(pid):
+    """(state, ppid) from /proc/<pid>/stat; ("X", 0) if the process is gone."""
+    try:
+        f = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+        return f[0], int(f[1])
+    except (OSError, ValueError, IndexError):
+        return "X", 0
 
 
 def project_conf():

@@ -2,7 +2,8 @@
 """PreToolUse guard: workers must not write protected paths; nobody but a human edits SPEC.md and sources/.
 Duplicated in scripts/verify (protected-paths) for harnesses without hooks.
 Bash: workers and reviewers run nothing in the background (it outlives them and nobody reads it);
-nobody removes Docker resources of other projects on a shared machine.
+nobody removes Docker resources of other projects on a shared machine; with verify = "ci" nobody runs the heavy
+([heavy] of .longhaul/verify.toml: Playwright, `scripts/verify --local`) outside CI — it goes to CI.
 A worker writes only inside its own worktree."""
 import json
 import os
@@ -12,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(os.environ.get("CLAUDE_PROJECT_DIR", Path(__file__).resolve().parents[4]))
 sys.path.insert(0, str(ROOT / "scripts"))
-from lhlib import HUMAN_ONLY, under, worker_may_not_write  # noqa: E402
+from lhlib import HUMAN_ONLY, project_conf, under, verify_mode, worker_may_not_write  # noqa: E402
 
 data = json.load(sys.stdin)
 if os.environ.get("LONGHAUL_HOOK_LOG"):
@@ -33,8 +34,52 @@ def deny(msg):
     sys.exit(2)
 
 
+def npm_bodies(cmd, cwd):
+    """Bodies of the package.json scripts a command runs (`npm test`, `npm run -s e2e`, `pnpm e2e`), nested ones too:
+    `npm test` may start Playwright."""
+    f = Path(cwd) / "package.json"
+    try:
+        scripts = json.loads((f if f.is_file() else ROOT / "package.json").read_text()).get("scripts") or {}
+    except (OSError, ValueError, AttributeError):
+        return []
+    out, todo = [], [cmd]
+    while todo and len(out) < 20:
+        for name in re.findall(r"\b(?:npm|pnpm|yarn)\s+(?:-\S+\s+)*(?:run(?:-script)?\s+(?:-\S+\s+)*)?([\w:.-]+)", todo.pop()):
+            body = scripts.get("test" if name == "t" else name)
+            if isinstance(body, str) and body not in out:
+                out.append(body)
+                todo.append(body)
+    return out
+
+
+def heavy(cmd, cwd):
+    """Why a command is too heavy for this machine (verify = "ci", $CI unset), or None. Patterns: [heavy] of
+    .longhaul/verify.toml; quoted text (commit messages, grep) does not count."""
+    if os.environ.get("CI") or verify_mode() != "ci":
+        return None
+    bare = re.sub(r"'[^']*'|\"[^\"]*\"", "''", cmd)
+    if re.search(r"\bverify\b[^;&|\n]*\s--local\b", bare):
+        return "`scripts/verify --local` — полный прогон для человека; тебе — `scripts/verify` (набор --fast)"
+    conf = project_conf()[0].get("heavy") or {}
+    text = "\n".join([bare, *npm_bodies(bare, cwd)])
+    hit = next((p for p in conf.get("deny") or [] if re.search(p, text)), None)
+    if not hit:
+        return None
+    serial = conf.get("serial") or ""
+    if serial and re.search(serial, "\n".join([cmd, *npm_bodies(bare, cwd)])):
+        if re.search(r"--workers[= ]1\b|(^|\s)-j ?1\b", cmd):
+            return None
+        return f"живые e2e (`{serial}`) — только по одному: добавь `--workers=1`"
+    return f"`{hit}` (тяжёлое по [heavy] в .longhaul/verify.toml)"
+
+
 if data.get("tool_name") == "Bash":
     cmd = inp.get("command") or ""
+    why = heavy(cmd, data.get("cwd") or ROOT)
+    if why:
+        hint = (project_conf()[0].get("heavy") or {}).get("hint") or ""
+        deny(f"{why}. Тяжёлое (браузеры, полный verify) — в CI, не на этой машине: push ветки и "
+             f"`scripts/hydrate ci <sha>`{f', или `{hint}`' if hint else ''}. Человек в своём терминале может сам.")
     if role in ("worker", "reviewer") and inp.get("run_in_background"):
         deny("воркеру и ревьюеру фоновые команды запрещены: запусти в этом вызове и дождись (timeout до 10 мин).")
     if re.search(r"\bdocker\s+(system|volume|image|container|network|builder)\s+prune\b", cmd) or (
