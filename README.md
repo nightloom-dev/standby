@@ -6,6 +6,8 @@ Instead of locking money away in advance or scrambling to wire remittances after
 
 **Live testnet demo:** https://standby-nu.vercel.app
 
+**Demo video (2:46):** https://youtu.be/dQj_2DV1MPE
+
 ## How It Works
 
 1. **Recipient setup (`/mom`).** Mom creates a passkey smart account in one tap (no seed phrase, no XLM needed) and pins her home on the map. Coordinates stay on her device in IndexedDB.
