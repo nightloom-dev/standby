@@ -82,6 +82,6 @@ Rules:
 
 ## Open questions
 
-1. TASKS.md drops the stretch from the start, but ARCHITECTURE still lists `DEMO_PAYER_SECRETS`. It is kept in the list and in `.env.example`, unset.
+1. TASKS.md drops the stretch from the start. `DEMO_PAYER_SECRETS` stays in the list and in `.env.example` because `scripts/seed` uses it for the demo payers (§2, ADR-0005); `/api/demo/family` reads it only if the stretch returns.
 2. SPEC §6 says `.env.example` lists "every variable from ARCHITECTURE.md". SPEC §5 (M0) also names `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID` and `VERCEL_TOKEN`, which ARCHITECTURE does not list. This file treats them as GitHub Actions settings only.
 3. SPEC appendix A says `@stellar/stellar-sdk` 17.4.0 is the recommended version; ARCHITECTURE "Stack" pins 17.5.0. Not a config key, but both owners install it.
