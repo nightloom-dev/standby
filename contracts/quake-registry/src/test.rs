@@ -197,3 +197,28 @@ fn lon_out_of_range_traps() {
     u.lon_e6 = 180_000_001;
     t.c.attest(&t.usgs, &u);
 }
+
+/// standby-02l: an attest one ledger after another must not extend the entries it touches or the
+/// instance, or the execution pays a TTL fee the simulation never priced.
+#[test]
+fn attest_next_ledger_changes_no_ttl() {
+    use soroban_sdk::testutils::{
+        storage::{Instance as _, Persistent as _},
+        Ledger as _,
+    };
+    let t = with_usgs(2);
+    let rkey = Key::Readings(qid(&t, "q1"));
+    let ttls = |t: &T| {
+        t.env.as_contract(&t.c.address, || {
+            [
+                t.env.storage().persistent().get_ttl(&rkey),
+                t.env.storage().instance().get_ttl(),
+            ]
+        })
+    };
+    let [entry, inst] = ttls(&t);
+    assert!(entry >= TTL && inst >= TTL);
+    t.env.ledger().with_mut(|l| l.sequence_number += 1);
+    t.c.attest(&t.emsc, &rd(&t.env, "q1", symbol_short!("emsc"), "e1"));
+    assert_eq!(ttls(&t), [entry - 1, inst - 1]);
+}

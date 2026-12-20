@@ -3,6 +3,12 @@ use soroban_sdk::{Address, Env, Symbol};
 
 /// 30 days of ledgers (5 s each).
 pub(crate) const TTL: u32 = 30 * 17_280;
+/// standby-02l: extend to more than the threshold. With threshold == extend_to an entry written in
+/// ledger L is not extended by a simulation at L but is by the execution at L+1, which then pays a
+/// TTL write fee the simulation never priced. 31 days; testnet max_entry_ttl is 3110400.
+// ponytail: once a day per entry the threshold crossing can still fall between the simulation and
+// the execution (one-ledger window); a retry re-simulates.
+pub(crate) const TTL_EXTEND_TO: u32 = TTL + 17_280;
 pub(crate) const RATE_MAX_AGE_S: u64 = 900;
 pub(crate) const PRICE_SCALE: i128 = 100_000_000_000_000;
 /// `share-split` works on slices and the contract has no allocator.
@@ -23,8 +29,10 @@ pub(crate) fn load(env: &Env, id: u32) -> Result<LineRec, Error> {
 pub(crate) fn save(env: &Env, id: u32, l: &LineRec) {
     let key = Key::Line(id);
     env.storage().persistent().set(&key, l);
-    env.storage().persistent().extend_ttl(&key, TTL, TTL);
-    env.storage().instance().extend_ttl(TTL, TTL);
+    env.storage()
+        .persistent()
+        .extend_ttl(&key, TTL, TTL_EXTEND_TO);
+    env.storage().instance().extend_ttl(TTL, TTL_EXTEND_TO);
 }
 
 pub(crate) fn next_id(env: &Env, key: Key) -> u32 {
