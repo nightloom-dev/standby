@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Land one task: checks → push → PR → CI → squash merge → bd close → cleanup. One landing at a time per repo.
+"""Land one task: checks → push → PR → CI → squash merge → bd close → cleanup. One landing at a time per repo
+(with GitHub's merge queue on main — many: see below).
 
   scripts/land <id> [--branch B] [--dry-run] [--trust-ci] [--no-review "<reason>"] [--queue]
 
@@ -16,6 +17,9 @@ A branch behind origin/main (branch protection wants it up to date) is rebased u
 keeps the approve; a changed patch is pushed and goes back to review; a conflict goes back to the worker.
 CI is awaited with `gh run watch`. --queue: run in the background (log in .longhaul/tmp/land-<id>.log); the
 result comes to the lead as a wake event.
+main with a merge queue (ruleset): no rebase, the land lock is held only for the push; the PR (CI green on its HEAD)
+goes into the queue, which runs CI on main + the queued PRs and merges them in groups. The task is closed only when
+the PR is merged; out of the queue — a conflict (worker) or a red group CI (the lead), as without the queue.
 """
 import fcntl
 import json
@@ -24,6 +28,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -33,6 +38,13 @@ from lhlib import (ROOT, bd_json, bd_run, ci_state, common_dir, contract_paths, 
 LEAD_CODE_MAX = 20  # lines of code a lead/human branch lands without review
 NOT_CODE = re.compile(r"(^|/)(docs|e2e)/|\.md$")
 TASK = {}
+QUEUE_WAIT = 3600  # s in the merge queue: one group's CI is 5–7 min
+PR_STATE = """query($owner:String!,$repo:String!,$n:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$n){
+ id state mergeable isInMergeQueue
+ timelineItems(last:1,itemTypes:[ADDED_TO_MERGE_QUEUE_EVENT,REMOVED_FROM_MERGE_QUEUE_EVENT]){nodes{
+  ...on AddedToMergeQueueEvent{id} ...on RemovedFromMergeQueueEvent{id reason}}}}}}"""
+ENQUEUE = """mutation($id:ID!,$sha:GitObjectID!){
+ enqueuePullRequest(input:{pullRequestId:$id,expectedHeadOid:$sha}){mergeQueueEntry{position}}}"""
 
 
 def die(msg):
@@ -56,6 +68,75 @@ def checks_state(pr):
     if failed:
         return "fail: " + ", ".join(failed)
     return "pending" if any(b == "pending" for b in buckets.values()) else "pass"
+
+
+def gql(query, **fields):
+    """`gh api graphql` on this repo: (data or None, output). Ints go typed (-F), strings raw (-f): a SHA of digits
+    must not turn into a number."""
+    args = ["gh", "api", "graphql", "-f", f"query={query}"]
+    if "$owner" in query:
+        args += ["-F", "owner={owner}", "-F", "repo={repo}"]
+    for k, v in fields.items():
+        args += ["-F" if isinstance(v, int) else "-f", f"{k}={v}"]
+    rc, out = run(args, timeout=60)
+    try:
+        return (json.loads(out[out.find("{"):])["data"] if rc == 0 else None), out
+    except (ValueError, KeyError, TypeError):
+        return None, out
+
+
+def merge_queue():
+    """main merges through GitHub's merge queue (ruleset or branch protection)."""
+    data, _ = gql('query($owner:String!,$repo:String!){repository(owner:$owner,name:$repo){mergeQueue(branch:"main"){id}}}')
+    return bool(data and data["repository"]["mergeQueue"])
+
+
+def await_merge(p, task_id, num, head, enqueue):
+    """Returns once the PR is merged. enqueue: not queued yet → into the merge queue (`gh pr merge` would turn on
+    auto-merge, which the repo keeps off). Out of the queue unmerged → dies with the texts after_land knows."""
+    seen, asked, start = None, False, time.time()
+    while time.time() - start < QUEUE_WAIT:
+        data, out = gql(PR_STATE, n=int(num))
+        pr = data and data["repository"]["pullRequest"]
+        if pr and pr["state"] == "MERGED":
+            return
+        if pr and pr["state"] == "CLOSED":
+            bd_run(p, ["update", task_id, "--status", "approved"], tries=1)
+            die(f"PR #{num} закрыт без мержа")
+        if pr:
+            last = (pr["timelineItems"]["nodes"] or [{}])[-1] or {}  # the last add/remove event of the queue
+            seen = last.get("id", "") if seen is None else seen  # events before this land do not count
+            # (timelineItems.totalCount counts every event, not only these: compare ids)
+            if not pr["isInMergeQueue"] and "reason" in last and last["id"] != seen and last["reason"] != "merged":
+                dropped(p, task_id, num, last["reason"] or "", pr["mergeable"])
+            if enqueue and not pr["isInMergeQueue"] and not asked:
+                asked = True
+                data, out = gql(ENQUEUE, id=pr["id"], sha=head)
+                if not data:
+                    bd_run(p, ["update", task_id, "--status", "approved"], tries=1)
+                    die(f"PR #{num} не встал в очередь мержа: {out.strip()[-300:]}")
+                print(f"PR #{num}: в очереди мержа — CI идёт на группе, жду мержа", flush=True)
+                continue
+        time.sleep(20)
+    bd_run(p, ["update", task_id, "--status", "approved"], tries=1)  # still queued: merged later, sync closes the task
+    die(f"CI: pending — очередь мержа за {QUEUE_WAIT // 60} мин не смержила PR #{num} (он остаётся в очереди)")
+
+
+def dropped(p, task_id, num, reason, mergeable):
+    """The PR left the merge queue unmerged: a conflict → the worker; a red group CI → as a red CI of the branch."""
+    if "conflict" in reason or mergeable == "CONFLICTING":
+        bd_run(p, ["update", task_id, "--status", "approved"], tries=1)
+        die(f"PR #{num} конфликтует с main: rebase ветки на origin/main (воркер); тот же патч сохранит approve")
+    if reason == "failed_checks":
+        rc, out = run(["gh", "run", "list", "--event", "merge_group", "-L", "50", "--json", "headBranch,conclusion,url"],
+                      timeout=60)
+        runs = json.loads(out) if rc == 0 and out.strip().startswith("[") else []
+        url = next((r["url"] for r in runs if f"/pr-{num}-" in r.get("headBranch", "")
+                    and r.get("conclusion") not in ("success", None, "")), "")
+        bd_run(p, ["update", task_id, "--status", "in_progress", "--set-metadata", "review=ci-red"], tries=1)
+        die(f"CI: fail на группе очереди мержа {url} — PR #{num} не смержен")
+    bd_run(p, ["update", task_id, "--status", "approved"], tries=1)
+    die(f"PR #{num} убран из очереди мержа ({reason or 'причина не указана'}) — не смержен")
 
 
 def code_lines(base, head):
@@ -185,7 +266,8 @@ def main(argv):
     except BlockingIOError:
         print("land: другой land идёт — жду своей очереди…", flush=True)
         fcntl.flock(lock, fcntl.LOCK_EX)
-    if mode == "ci":  # main may have moved while we waited for the lock
+    mq = merge_queue()  # the queue tests the PR on a fresh main itself: no rebase, no waiting for main
+    if mode == "ci" and not mq:  # main may have moved while we waited for the lock
         new = rebase_on_main(p, task_id, branch, head)
         if new != head and needs_review and not same_change(sha, new):
             run(["git", "push", "-q", "--force-with-lease", "-u", "origin", f"{branch}:{branch}"], timeout=180)
@@ -215,7 +297,9 @@ def main(argv):
         num, url = int(m.group(1)), m.group(0)
     bd_run(p, ["update", task_id, "--set-metadata", f"pr={url}"], tries=1)
     bd_run(p, ["update", task_id, "--status", "merging"], tries=1)  # custom status; absent in old databases
-    print(f"PR #{num}: {url} — жду CI", flush=True)
+    print(f"PR #{num}: {url} — жду CI" + (" на ветке, потом очередь мержа" if mq else ""), flush=True)
+    if mq:
+        lock.close()  # the merge queue serializes the merges: other lands push and enqueue meanwhile
 
     state, detail = ci_state(head, wait=3600)
     if mode == "local" and state in ("none", "not-started"):
@@ -237,12 +321,16 @@ def main(argv):
     if '"CONFLICTING"' in out:
         bd_run(p, ["update", task_id, "--status", "approved"], tries=1)
         die(f"PR #{num} конфликтует с main: rebase ветки на origin/main (воркер); тот же патч сохранит approve")
-    rc, out = run(["gh", "pr", "merge", str(num), "--squash", "--match-head-commit", head], timeout=180)
-    if rc != 0:
-        bd_run(p, ["update", task_id, "--status", "approved"], tries=1)
-        why = "ветка отстала от main (смержили мимо land) — запусти land ещё раз: он сделает rebase" \
-            if "not up to date" in out else out.strip()[-300:]
-        die(f"gh pr merge: {why}")
+    mq = mq or merge_queue()  # the queue may have been turned on while CI ran
+    if not mq:
+        rc, out = run(["gh", "pr", "merge", str(num), "--squash", "--match-head-commit", head], timeout=180)
+        if rc != 0:
+            bd_run(p, ["update", task_id, "--status", "approved"], tries=1)
+            why = "ветка отстала от main (смержили мимо land) — запусти land ещё раз: он сделает rebase" \
+                if "not up to date" in out else out.strip()[-300:]
+            die(f"gh pr merge: {why}")
+    lock.close()
+    await_merge(p, task_id, num, head, enqueue=mq)  # the task is closed only for a merged PR, not a queued one
     rc, out = bd_run(p, ["close", task_id, "--reason", f"PR #{num} смержен: {t.get('title', '')[:200]}"])
     done = f"✓ PR #{num} смержен; bd {task_id}: {'закрыта' if rc == 0 else 'не закрылась — ' + out.strip()[-120:]}"
     print(done)
@@ -258,7 +346,6 @@ def main(argv):
         print(f"  убрана worktree {path}")
     run(["git", "branch", "-D", branch])
     run(["git", "push", "-q", "origin", "--delete", branch], timeout=60)
-    lock.close()
     return 0
 
 

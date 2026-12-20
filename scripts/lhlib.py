@@ -191,8 +191,10 @@ def under(path, prefixes):
 
 
 def current_branch():
-    return (os.environ.get("LONGHAUL_BRANCH") or os.environ.get("GITHUB_HEAD_REF")
-            or git("rev-parse", "--abbrev-ref", "HEAD"))
+    """A merge queue group (gh-readonly-queue/main/pr-12-<sha>) is main-to-be: main's rules, not a worker's."""
+    b = (os.environ.get("LONGHAUL_BRANCH") or os.environ.get("GITHUB_HEAD_REF")
+         or git("rev-parse", "--abbrev-ref", "HEAD"))
+    return re.sub(r"^gh-readonly-queue/([^/]+)/.*", r"\1", b)
 
 
 def worker_branch(branch):

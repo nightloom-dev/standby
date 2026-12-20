@@ -3,7 +3,8 @@
 
   scripts/verify                 all checks
   scripts/verify --fast          worker's local set: file checks + steps with `fast` (lint, typecheck, module tests);
-                                 the rest runs in CI on the pushed branch (verify = "ci")
+                                 the rest runs in CI on the pushed branch (verify = "ci"; there a worker branch
+                                 outside CI ($CI unset) always gets this set)
   scripts/verify --only a,b      only these checks
   scripts/verify --skip a,b      all except these
   scripts/verify --force         run even if this clean commit is already green (cache by SHA)
@@ -25,7 +26,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from lhlib import (ROOT, common_dir, current_branch, diff_lines, git, load_profile, owners, protected_for,  # noqa: E402
-                   run, under, worker_branch)
+                   run, under, verify_mode, worker_branch)
 
 BUILTIN = ["size-limits", "unique-numbers", "invariants", "protected-paths", "owners", "deps-allowlist", "diff-size",
            "test-count"]
@@ -366,6 +367,9 @@ def main(argv):
     if "--skip" in argv:
         skip = set(argv[argv.index("--skip") + 1].split(","))
     fast = "--fast" in argv
+    if not fast and not CI and worker_branch(current_branch()) and verify_mode() == "ci":
+        fast = True  # a full run starts a dev server and Playwright: 75 Chromium processes, 101 °C on a laptop
+        print("verify = ci: на ветке воркера — набор --fast, полный verify — в CI на этом SHA")
     head = git("rev-parse", "-q", "--verify", "HEAD")
     clean = bool(head) and not git("status", "--porcelain")
     evidence = common_dir() / "longhaul" / "verify"
