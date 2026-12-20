@@ -43,7 +43,10 @@ Contract ids come from `deployments/testnet.json`; nothing else is needed to tal
 ## Trustless Work questions
 
 - **Who is the customer?** Families with members working abroad who send money home to a place hit by earthquakes. The demo corridor is the Philippines (QR Ph payouts in PHP through Gaian).
-- **Proof of pain.** PAIN_FACTS
+- **Proof of pain.** Families already pay for emergencies from abroad, but the money comes late.
+  - The Philippines received $41.6 billion in personal remittances in 2025, 8.5% of its GDP ([World Bank, WDI](https://data.worldbank.org/indicator/BX.TRF.PWKR.CD.DT?locations=PH)).
+  - After a disaster, extra remittances keep arriving for up to nine months and peak around the fourth month ([Vismara et al., 2025, preprint](https://arxiv.org/abs/2512.16373)). The first days, when a family needs medicine and repairs, get the least.
+  - USGS recorded 702 earthquakes of magnitude 5 or more in and around the Philippines from 2016 to 2025, about 70 a year ([USGS catalogue count](https://earthquake.usgs.gov/fdsnws/event/1/count?starttime=2016-01-01&endtime=2026-01-01&minlatitude=4.5&maxlatitude=21.5&minlongitude=116&maxlongitude=127&minmagnitude=5)).
 - **A working transaction end to end.** TX_LINKS
 - **Revenue hypothesis.** Free for families. 0.5% of each payout. Later: NGOs pre-arrange disaster cash for many recipients on the same contract.
 - **First user.** None yet. The first families we plan to ask are our own contacts with relatives in the Philippines.
