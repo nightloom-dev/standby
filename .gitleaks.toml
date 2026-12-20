@@ -1,0 +1,8 @@
+# Stellar public strkeys (G... accounts, C... contracts) such as the WebAuthn verifier id in
+# deployments/testnet.json are public, not secrets. Secret seeds (S...) are still flagged.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Stellar public account and contract ids"
+regexes = ['''^[GC][A-Z2-7]{55}$''']
