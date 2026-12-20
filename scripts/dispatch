@@ -27,7 +27,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from lhlib import (ROOT, bd_json, bd_run, board_post, ci_state, common_dir, git, load_profile, meta_of,  # noqa: E402
-                   notify_lead, run, same_change, verify_mode)
+                   notify_lead, reap, run, same_change, verify_mode)
 
 DIR = ROOT / ".longhaul" / "tmp" / "dispatch"
 STATE = DIR / "state.json"
@@ -307,6 +307,9 @@ def fill(p, st):
 
 
 def tick(p, st, last_status):
+    n = reap(f"{ROOT}/.longhaul/tmp/wt-", deleted=True)  # servers and browsers left in removed worktrees
+    if n:
+        log(f"остановил процессов в удалённых worktree: {n}")
     for tid, job in list(st["jobs"].items()):
         if job["role"] == "ci":
             after_ci(p, st, tid, job)
@@ -322,6 +325,9 @@ def tick(p, st, last_status):
             continue
         PROCS.pop(tid, None)
         st["jobs"].pop(tid)
+        n = reap(job["wt"]) if job["role"] in LLM else 0  # what the agent left running (dev server, browsers)
+        if n:
+            log(f"{tid}: остановил процессов, оставленных {job['role']} в {Path(job['wt']).name}: {n}")
         res = result(job) if job["role"] in LLM else {}
         if not job.get("ended"):
             log(f"{tid}: {job['role']} завершён" + (f" (ходов {res.get('num_turns', '?')}, "

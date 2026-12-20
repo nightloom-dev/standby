@@ -33,7 +33,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from lhlib import (ROOT, bd_json, bd_run, ci_state, common_dir, contract_paths, find_branch, git, load_profile,  # noqa: E402
-                   meta_of, notify_lead, owners, run, same_change, under, verify_mode)
+                   meta_of, notify_lead, owners, reap, run, same_change, under, verify_mode)
 
 LEAD_CODE_MAX = 20  # lines of code a lead/human branch lands without review
 NOT_CODE = re.compile(r"(^|/)(docs|e2e)/|\.md$")
@@ -342,6 +342,7 @@ def main(argv):
     if path and git("-C", path, "status", "--porcelain"):
         print(f"  worktree {path} оставлена: есть незакоммиченное")
     elif path:
+        reap(path)  # dev servers and browsers in it would outlive it (cwd «(deleted)»)
         run(["git", "worktree", "remove", "--force", path])
         print(f"  убрана worktree {path}")
     run(["git", "branch", "-D", branch])
