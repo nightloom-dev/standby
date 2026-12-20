@@ -1,4 +1,4 @@
-// POST /api/pay/send, server-api.md §7 step 5: the order, the spend checks, the XDR checks, then
+// POST /api/pay/send, server-api.md §7 step 5: the order, the XDR checks, the spend checks, then
 // sign and submit, then Gaian's verify. The key is used only after every check passed (INV-9).
 import type { PaySendRequest, PaySendResponse } from "../../../packages/api/src/index.ts";
 import type { Flow, GaianPort } from "./deps.ts";
@@ -13,25 +13,31 @@ async function verify(gaian: GaianPort, orderId: string, hash: string): Promise<
   return { paymentTxHash: hash, verify: { status } };
 }
 
-export async function paySend(flow: Flow, { orderId, spendTxHash }: PaySendRequest): Promise<PaySendResponse> {
+export async function paySend(flow: Flow, { orderId, spendTxHash, paymentXdr }: PaySendRequest): Promise<PaySendResponse> {
   const { gaian, chain, payments, sign, terms, nowMs } = flow;
 
-  // 1. The order. Its payment fields come from Gaian again: the server kept nothing.
+  // 1. The order, from Gaian again: the server kept nothing.
   const order = await gaian.order(orderId).catch(orNotFound("order"));
 
-  // A repeat. Gaian's transaction has a fixed hash: if it is in a ledger, an earlier request paid,
-  // whatever the spend has become since (settled, say). Nothing is signed; Gaian verifies it.
-  const checked = checkPaymentXdr(order, terms, nowMs);
-  const onChain = checked.ok ? await payments.status(checked.payment.hash).catch(orUpstream("Stellar RPC getTransaction")) : null;
-  if (checked.ok && onChain === "SUCCESS") return verify(gaian, orderId, checked.payment.hash);
-
-  // 2. The spend on-chain is this order's spend, in full, still pending, and the one step 6 settles.
-  const spend = await checkSpend(chain, terms, spendTxHash, order).catch(orUpstream("Reading the spend"));
-  if (!spend.ok) throw new PayoutError("SPEND_MISMATCH", spend.reason);
-
-  // 3. Gaian's transaction is exactly this order's payment.
+  // 2. The XDR the web carried back is the one /api/pay/order sealed for this order, and exactly its payment.
+  const xdr = sign.unseal(orderId, paymentXdr);
+  if (xdr === null) throw new PayoutError("XDR_MISMATCH", "paymentXdr is not the one /api/pay/order gave for this order");
+  const checked = checkPaymentXdr(xdr, order, terms, nowMs);
   if (!checked.ok) throw new PayoutError("XDR_MISMATCH", checked.reason);
   const { payment } = checked;
+
+  // A repeat. The transaction has a fixed hash: if it is in a ledger, an earlier request paid,
+  // whatever the spend has become since (settled, say). Nothing is signed; Gaian verifies it.
+  const onChain = await payments.status(payment.hash).catch(orUpstream("Stellar RPC getTransaction"));
+  if (onChain === "SUCCESS") return verify(gaian, orderId, payment.hash);
+
+  // 3. The spend on-chain is this order's spend, of the payment's amount, still pending, and the one step 6 settles.
+  const spend = await checkSpend(chain, terms, spendTxHash, orderId, payment.amount).catch(orUpstream("Reading the spend"));
+  if (!spend.ok) {
+    // The web shows only the code: without this line the deployment's log cannot tell the checks apart.
+    console.warn(`payout: order ${orderId}, spend ${spendTxHash} refused: ${spend.reason}`);
+    throw new PayoutError("SPEND_MISMATCH", spend.reason);
+  }
 
   // 4. Sign and submit, only for an order Gaian still waits on and a transaction that can still land.
   if (onChain === "FAILED") throw new PayoutError("UPSTREAM", "The payment transaction failed on-chain and cannot land again");

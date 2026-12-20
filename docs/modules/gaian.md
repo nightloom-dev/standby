@@ -72,7 +72,7 @@ With no answer the message is one of two fixed texts, `Gaian did not answer with
 
 ## Not verified against the live sandbox
 
-Verified live: the signing recipe (it passed Gaian's signature check). Everything else follows the documentation and was not compared with real sandbox answers when this module was written.
+Verified live: the signing recipe and point 7. The rest follows the documentation.
 
 Conflicts inside the documentation:
 
@@ -85,7 +85,7 @@ Open points:
 
 5. Whether decimals arrive as strings or numbers, and the format of `expiresAt`. Both forms are accepted.
 6. The fields of a `rates` entry and of the limits object. They are passed through untyped.
-7. Which payment fields `GET /api/v2/orders/{id}` repeats (`encodedTransaction`, `memo`, `depositAddress`, `tokenAddress`).
+7. Closed: `GET /api/v2/orders/{id}` has no `encodedTransaction`, `memo` or `tokenAddress` (only `placeOrder` sends them) and rounds `settlementAmount` to 6 decimals (`1.808631` for the XDR's `1.8086311`).
 8. That `x-sandbox-outcome` belongs on Place Order and not on Verify.
 9. Whether the sandbox accepts a QR Ph string. The only documented test strings are VietQR and PIX.
 10. The exact error codes. `QR_INVALID`, `USER_NOT_ELIGIBLE` and `CONFLICT` come from the documentation.

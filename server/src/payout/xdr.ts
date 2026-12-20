@@ -1,5 +1,7 @@
 // INV-9: what Gaian's transaction must be before the settlement key signs it. Pure: no clock, no
 // network, no key. Everything that is not exactly the order's one USDC payment is refused.
+// Gaian sends the XDR only with placeOrder; GET order repeats depositAddress and settlementAmount
+// (rounded to 6 decimals), so the web carries the XDR back and it is checked against those.
 import { Asset, encodeMuxedAccountToAddress, Networks, Transaction, xdr } from "@stellar/stellar-sdk";
 import type { Order } from "../gaian/index.ts";
 import { toStroops } from "./stroops.ts";
@@ -17,21 +19,23 @@ const CLOCK_SKEW_S = 60;
 /** Public ids of deployments/testnet.json that pin the payment. */
 export type PaymentTerms = { settlement: string; usdcSac: string };
 
-export type OrderPayment = Pick<Order, "encodedTransaction" | "depositAddress" | "memo" | "tokenAddress" | "settlementAmount">;
+/** The fields of Gaian's order, placed or fetched again, that the payment must match. */
+export type OrderPayment = Pick<Order, "depositAddress" | "settlementAmount">;
 
 declare const checked: unique symbol;
 
 /** A transaction that passed every check. Only `checkPaymentXdr` makes one, and the signer takes nothing else. */
 export type CheckedPayment = {
   readonly [checked]: true;
-  /** Gaian's `encodedTransaction`, exactly as received. */
+  /** Gaian's `encodedTransaction`, exactly as placeOrder sent it. */
   readonly xdr: string;
   /** Its testnet hash, 64 lower-case hex characters. A signature does not change it. */
   readonly hash: string;
   /** Unix seconds after which the network refuses it. */
   readonly expiresAtS: number;
-  /** The order's `settlementAmount` as Gaian wrote it, and the same in stroops: what the one payment moves. */
+  /** The order's `settlementAmount` as Gaian wrote it. */
   readonly settlementAmount: string;
+  /** What the one payment moves, in stroops, read from the XDR: the amount the spend must match. */
   readonly amount: bigint;
 };
 
@@ -43,13 +47,22 @@ const fail = (reason: string): XdrCheck => ({ ok: false, reason });
 const isAccount = (account: xdr.MuxedAccount, address: string): boolean =>
   account.type === "keyTypeEd25519" && encodeMuxedAccountToAddress(account) === address;
 
-function check(order: OrderPayment, terms: PaymentTerms, nowMs: number): XdrCheck {
-  const { encodedTransaction, depositAddress, memo, tokenAddress, settlementAmount } = order;
-  if (!encodedTransaction || !depositAddress || !memo || !tokenAddress || !settlementAmount) {
-    return fail("the order lacks encodedTransaction, depositAddress, memo, tokenAddress or settlementAmount");
-  }
-  const amount = toStroops(settlementAmount);
-  if (amount === null || amount <= 0n) return fail("the order's settlementAmount is not a positive amount in whole stroops");
+// GET order rounds settlementAmount to 6 decimals ("1.808631" for the XDR's 18086311 stroops):
+// a figure of at most 6 decimals matches an XDR amount less than 10 stroops away, any other exactly.
+const ROUNDED = /^\d+(\.\d{0,6})?$/;
+const ROUNDING_STROOPS = 10n;
+
+function matches(amount: bigint, settlementAmount: string, expected: bigint): boolean {
+  const off = amount > expected ? amount - expected : expected - amount;
+  return off === 0n || (ROUNDED.test(settlementAmount) && off < ROUNDING_STROOPS);
+}
+
+function check(encodedTransaction: string | null | undefined, order: OrderPayment, terms: PaymentTerms, nowMs: number): XdrCheck {
+  const { depositAddress, settlementAmount } = order;
+  if (!encodedTransaction) return fail("there is no payment XDR");
+  if (!depositAddress || !settlementAmount) return fail("the order lacks depositAddress or settlementAmount");
+  const expected = toStroops(settlementAmount);
+  if (expected === null || expected <= 0n) return fail("the order's settlementAmount is not a positive amount in whole stroops");
 
   const envelope = xdr.TransactionEnvelope.fromXdr(encodedTransaction, "base64");
   // The decoder skips some characters. Only the canonical text passes, so the bytes checked here
@@ -70,26 +83,22 @@ function check(order: OrderPayment, terms: PaymentTerms, nowMs: number): XdrChec
   if (maxTime === 0n || maxTime > nowS + BigInt(MAX_LIFE_S)) return fail(`the transaction stays valid for more than ${MAX_LIFE_S} s`);
   if (tx.ext.type !== "v0") return fail("the transaction carries Soroban data");
 
-  if (tx.memo.type !== "memoText" || !Buffer.from(tx.memo.text.bytes).equals(Buffer.from(memo, "utf8"))) {
-    return fail("the memo is not MEMO_TEXT equal to the order's memo");
-  }
+  // GET order does not repeat the memo: it is only required to be there, as Gaian's MEMO_TEXT.
+  if (tx.memo.type !== "memoText" || tx.memo.text.bytes.length === 0) return fail("the memo is not a non-empty MEMO_TEXT");
 
   const [operation, ...others] = tx.operations;
   if (!operation || others.length > 0 || operation.body.type !== "payment") return fail("the transaction is not exactly one payment");
   if (operation.sourceAccount && !isAccount(operation.sourceAccount, terms.settlement)) {
     return fail("the payment's own source is not the settlement account");
   }
-  const { destination, asset: paid, amount: stroops } = operation.body.paymentOp;
+  const { destination, asset: paid, amount } = operation.body.paymentOp;
   if (encodeMuxedAccountToAddress(destination) !== depositAddress) return fail("the destination is not the order's depositAddress");
 
   // The contract id of a classic asset follows from its code and issuer, so this one comparison
   // pins both to the USDC of the deployment file.
   const asset = Asset.fromOperation(paid);
   if (asset.contractId(NETWORK) !== terms.usdcSac) return fail("the asset is not the testnet USDC of the deployment");
-  // The form of Gaian's tokenAddress is unverified: the three usual names of this same asset pass.
-  const issuer = asset.getIssuer();
-  if (![terms.usdcSac, `${asset.getCode()}:${issuer}`, issuer].includes(tokenAddress)) return fail("the asset is not the order's tokenAddress");
-  if (stroops !== amount) return fail("the amount is not the order's settlementAmount");
+  if (!matches(amount, settlementAmount, expected)) return fail("the amount is not the order's settlementAmount");
 
   const hash = Buffer.from(new Transaction(encodedTransaction, NETWORK).hash()).toString("hex");
   const payment = { xdr: encodedTransaction, hash, expiresAtS: Number(maxTime), settlementAmount, amount };
@@ -97,16 +106,16 @@ function check(order: OrderPayment, terms: PaymentTerms, nowMs: number): XdrChec
 }
 
 /**
- * Checks Gaian's `encodedTransaction` against the order it came with (server-api.md §7 step 5.3).
- * Passes only a plain, unsigned transaction from the settlement account with one payment of the
- * order's `settlementAmount` in the deployment's USDC to the order's `depositAddress`, with the
- * order's `memo` as MEMO_TEXT, a fee of at most `MAX_FEE` and time bounds that end within
+ * Checks Gaian's `encodedTransaction` against the order (server-api.md §7 step 5.2). Passes only a
+ * plain, unsigned transaction from the settlement account with one payment of the order's
+ * `settlementAmount` (within Gaian's 6-decimal rounding) in the deployment's USDC to the order's
+ * `depositAddress`, with a MEMO_TEXT, a fee of at most `MAX_FEE` and time bounds that end within
  * `MAX_LIFE_S`. Whether the transaction has already expired is not checked: an expired
  * transaction cannot land, and the caller still needs the hash of one that landed earlier.
  */
-export function checkPaymentXdr(order: OrderPayment, terms: PaymentTerms, nowMs: number): XdrCheck {
+export function checkPaymentXdr(encodedTransaction: string | null | undefined, order: OrderPayment, terms: PaymentTerms, nowMs: number): XdrCheck {
   try {
-    return check(order, terms, nowMs);
+    return check(encodedTransaction, order, terms, nowMs);
   } catch {
     // Not base64, not an envelope, an asset code the SDK refuses: whatever cannot be read is not signed.
     return fail("encodedTransaction cannot be read as a transaction envelope");

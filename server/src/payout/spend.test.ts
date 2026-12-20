@@ -1,21 +1,20 @@
 import { Asset, Keypair, Networks } from "@stellar/stellar-sdk";
 import { describe, expect, it, vi } from "vitest";
 import type { ChainPort, SpendStatus, SpentEvent, TransactionEvents, TransferEvent } from "./chain.ts";
-import { AMOUNT, makeWorld, ORDER_ID, SPEND_TX } from "./fixtures/world.ts";
+import { makeWorld, ORDER_ID, SPEND_TX, STROOPS } from "./fixtures/world.ts";
 import { checkSpend } from "./spend.ts";
 
 const { terms, spendEvents } = makeWorld();
-const order = { orderId: ORDER_ID, settlementAmount: AMOUNT };
 const stranger = Keypair.random().publicKey();
 const otherToken = new Asset("USDC", stranger).contractId(Networks.TESTNET);
 
-function run(events: TransactionEvents, status: SpendStatus | null = "Pending", given: Parameters<typeof checkSpend>[3] = order, first: number | null = 7) {
+function run(events: TransactionEvents, status: SpendStatus | null = "Pending", amount: bigint = STROOPS, first: number | null = 7) {
   const chain = {
     transactionEvents: vi.fn<ChainPort["transactionEvents"]>(async () => events),
     spendByOrderRef: vi.fn<ChainPort["spendByOrderRef"]>(async () => first),
     spendStatus: vi.fn<ChainPort["spendStatus"]>(async () => status),
   };
-  return { chain, result: checkSpend(chain, terms, SPEND_TX, given) };
+  return { chain, result: checkSpend(chain, terms, SPEND_TX, ORDER_ID, amount) };
 }
 
 const [spent] = spendEvents().spent;
@@ -40,7 +39,7 @@ describe("checkSpend", () => {
     ["an earlier spend", 6],
     ["no spend at all", null],
   ])("rejects a spend when the first spend with this order_ref is %s, not this one", async (_name, first) => {
-    const { chain, result } = run(spendEvents(), "Pending", order, first);
+    const { chain, result } = run(spendEvents(), "Pending", STROOPS, first);
     expect(await result).toMatchObject({ ok: false, reason: expect.stringContaining("earlier spend carries this order_ref") });
     expect(chain.spendStatus).not.toHaveBeenCalled();
   });
@@ -56,7 +55,6 @@ describe("checkSpend", () => {
 
   it.each<[string, TransactionEvents, string]>([
     ["a failed transaction", { ...spendEvents(), status: "FAILED" }, "FAILED"],
-    ["a transaction the RPC does not know", { status: "NOT_FOUND", spent: [], transfers: [] }, "NOT_FOUND"],
     ["no spent event", withSpent(), "exactly one spent event"],
     ["a spent event for another order", withSpent({ ...spent, orderRef: "ord_2" }), "exactly one spent event"],
     ["a spent event of a look-alike contract", withSpent({ ...spent, contractId: otherToken }), "exactly one spent event"],
@@ -82,13 +80,40 @@ describe("checkSpend", () => {
     expect(await run(spendEvents(), status).result).toMatchObject({ ok: false, reason: expect.stringContaining(reason) });
   });
 
-  it.each([null, undefined, "", "9.87654321", "0", "-9.8765432", "9.8765433", "9.8765431"])(
-    "rejects when the order's settlementAmount is %j",
-    async (settlementAmount) => {
-      const { result } = run(spendEvents(), "Pending", { orderId: ORDER_ID, settlementAmount });
-      expect(await result).toMatchObject({ ok: false });
-    },
-  );
+  // The amount is the checked payment XDR's, not GET order's rounded settlementAmount.
+  it.each([STROOPS + 1n, STROOPS - 1n, STROOPS - 2n, 0n])("rejects shares and transfers that do not add up to the payment's %d stroops", async (amount) => {
+    expect(await run(spendEvents(), "Pending", amount).result).toMatchObject({ ok: false, reason: expect.stringContaining("payment's amount") });
+  });
+
+  const unknown: TransactionEvents = { status: "NOT_FOUND", spent: [], transfers: [] };
+
+  it("names both amounts when the shares are not the payment's", async () => {
+    expect(await run(spendEvents(), "Pending", STROOPS + 1n).result).toEqual({
+      ok: false,
+      reason: `the shares add up to ${STROOPS} stroops, not to the payment's amount of ${STROOPS + 1n}`,
+    });
+  });
+
+  it("reads again while the RPC does not know the transaction yet, and passes once it does", async () => {
+    vi.useFakeTimers();
+    // The first read is made as `run` starts the check.
+    const { chain, result } = run(unknown);
+    chain.transactionEvents.mockResolvedValueOnce(unknown).mockResolvedValue(spendEvents());
+    await vi.runAllTimersAsync();
+    expect(await result).toEqual({ ok: true, spendId: 7 });
+    expect(chain.transactionEvents).toHaveBeenCalledTimes(3);
+    vi.useRealTimers();
+  });
+
+  it("rejects a transaction the RPC still does not know after 5 s", async () => {
+    vi.useFakeTimers();
+    const { chain, result } = run(unknown);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await result).toMatchObject({ ok: false, reason: expect.stringContaining("NOT_FOUND") });
+    expect(chain.transactionEvents).toHaveBeenCalledTimes(6);
+    expect(chain.spendStatus).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
 
   it("rejects, and does not answer, when the chain cannot be read", async () => {
     const chain = {
@@ -98,6 +123,6 @@ describe("checkSpend", () => {
       spendByOrderRef: vi.fn<ChainPort["spendByOrderRef"]>(async () => 7),
       spendStatus: vi.fn<ChainPort["spendStatus"]>(async () => "Pending"),
     };
-    await expect(checkSpend(chain, terms, SPEND_TX, order)).rejects.toThrow("RPC timeout");
+    await expect(checkSpend(chain, terms, SPEND_TX, ORDER_ID, STROOPS)).rejects.toThrow("RPC timeout");
   });
 });

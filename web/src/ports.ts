@@ -126,7 +126,8 @@ export type Ports = {
   payQuote(request: PayQuoteRequest): Promise<PayQuoteResponse>;
   payOrder(request: PayOrderRequest): Promise<PayOrderResponse>;
   paySend(request: PaySendRequest): Promise<PaySendResponse>;
-  payStatus(orderId: string): Promise<PayStatusResponse>;
+  /** `paymentXdr`: the order's, so the server can settle; the line screen reads without it. */
+  payStatus(orderId: string, paymentXdr?: string): Promise<PayStatusResponse>;
 
   // Chain reads and simulations through /api/rpc.
   line(lineId: number): Promise<Line>;

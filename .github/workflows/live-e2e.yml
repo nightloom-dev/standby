@@ -10,7 +10,7 @@ on:
         default: "https://standby-nu.vercel.app"
       qr:
         description: Sandbox merchant QR
-        default: "00020101021238600010A00000072701300006970407011697040000000000180208QRIBFTTA53037045802VN63047A5B"
+        default: "00020101021128520011ph.ppmi.p2m0111GXCHPHM2XXX03182170200000123456785204591253036085802PH5913TEST PHARMACY6014GENERAL SANTOS6304C4CA"
       video:
         description: Record the browser (for the demo video)
         type: boolean
