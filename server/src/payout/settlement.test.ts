@@ -8,7 +8,7 @@ const world = makeWorld();
 const { terms, settlement } = world;
 
 function checked(): CheckedPayment {
-  const result = checkPaymentXdr(world.order(), terms, NOW_MS);
+  const result = checkPaymentXdr(world.transaction().toXDR(), world.order(), terms, NOW_MS);
   if (!result.ok) throw new Error(result.reason);
   return result.payment;
 }

@@ -74,9 +74,10 @@ test("a sandbox payout that fails after our payment went out is refunded: Standb
   const now = Date.now();
   submit(chain, MOM_WALLET, { fn: "unlock", lineId: 1, quakeId: LIVE_QUAKE_ID, proof: { a: new Uint8Array(), b: new Uint8Array(), c: new Uint8Array() } }, now);
   const quote = pay.payQuote({ lineId: 1, qrString: SAMPLE_QR, fiatAmount: "800" });
-  const { orderId, amountStroops } = pay.payOrder({ quoteId: quote.quoteId, simulate: "fail" });
+  const { orderId, amountStroops, paymentXdr } = pay.payOrder({ quoteId: quote.quoteId, simulate: "fail" });
   const { txHash } = submit(chain, MOM_WALLET, { fn: "spend", lineId: 1, amount: amountStroops, orderRef: orderId }, now);
-  const { paymentTxHash } = pay.paySend({ orderId, spendTxHash: txHash });
+  expect(() => pay.paySend({ orderId, spendTxHash: txHash, paymentXdr: "another order's XDR" })).toThrow("XDR");
+  const { paymentTxHash } = pay.paySend({ orderId, spendTxHash: txHash, paymentXdr });
   expect(pay.payStatus(orderId).outcome).toBe("pending");
   const refunded = pay.payStatus(orderId);
   expect(refunded).toMatchObject({ outcome: "refunded", status: 20, statusLabel: "failed", paymentTxHash, settleTxHash: expect.any(String) });

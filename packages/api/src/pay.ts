@@ -60,12 +60,17 @@ export const payOrderResponseSchema = z.object({
   orderId: z.string(),
   settlementAmount: decimalSchema,
   amountStroops: stroopsSchema,
+  // Gaian's payment transaction, base64 XDR. Gaian sends it only when the order is placed, so the
+  // web carries it to /api/pay/send and the status poll; the server checks it again each time.
+  paymentXdr: z.string().min(1),
 });
 export type PayOrderResponse = z.infer<typeof payOrderResponseSchema>;
 
 export const paySendRequestSchema = z.object({
   orderId: z.string().min(1),
   spendTxHash: txHashSchema,
+  // `paymentXdr` of the order's PayOrderResponse.
+  paymentXdr: z.string().min(1),
 });
 export type PaySendRequest = z.infer<typeof paySendRequestSchema>;
 
@@ -75,6 +80,10 @@ export const paySendResponseSchema = z.object({
   verify: z.object({ status: z.number().int() }),
 });
 export type PaySendResponse = z.infer<typeof paySendResponseSchema>;
+
+/** Query of GET /api/pay/:orderId: `xdr` is `paymentXdr` of the order, URL-encoded; without it nothing is settled. */
+export const payStatusQuerySchema = z.object({ xdr: z.string().min(1).optional() });
+export type PayStatusQuery = z.infer<typeof payStatusQuerySchema>;
 
 /** Answer of GET /api/pay/:orderId. */
 export const payStatusResponseSchema = z.object({

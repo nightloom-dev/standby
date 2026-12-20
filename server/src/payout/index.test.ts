@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { payOrderResponseSchema, payQuoteResponseSchema, rateResponseSchema } from "../../../packages/api/src/index.ts";
 import { GaianError } from "../gaian/index.ts";
-import { AMOUNT, makeDeps, makeWorld, NOW_MS, ORDER_ID, read, STROOPS } from "./fixtures/world.ts";
+import { AMOUNT, makeDeps, makeWorld, NOW_MS, ORDER_ID, read, sealed, STROOPS } from "./fixtures/world.ts";
 import { chainNotDeployed, createPayout, type PayoutDeps, type PreviewError } from "./index.ts";
 
 const world = makeWorld();
@@ -117,8 +117,19 @@ describe("POST /api/pay/order", () => {
     const { pay, answer, gaian } = setup();
     const { status, body } = await answer(pay.order({ quoteId: "quo_1" }));
     expect(status).toBe(200);
-    expect(payOrderResponseSchema.parse(body)).toEqual({ orderId: ORDER_ID, settlementAmount: AMOUNT, amountStroops: String(STROOPS) });
+    expect(payOrderResponseSchema.parse(body)).toEqual({
+      orderId: ORDER_ID,
+      settlementAmount: AMOUNT,
+      amountStroops: String(STROOPS),
+      paymentXdr: sealed(world, world.transaction().toXDR()),
+    });
     expect(gaian.placeOrder).toHaveBeenCalledWith({ quoteId: "quo_1", sandboxOutcome: undefined });
+  });
+
+  it("answers the XDR's amount as amountStroops, what the spend must draw, when Gaian's figure is rounded", async () => {
+    const { pay, answer, gaian } = setup();
+    gaian.placeOrder.mockResolvedValue(world.placed(undefined, { settlementAmount: "9.876543" }));
+    expect((await answer(pay.order({ quoteId: "quo_1" }))).body).toMatchObject({ settlementAmount: "9.876543", amountStroops: String(STROOPS) });
   });
 
   it('passes simulate "fail" on as the sandbox outcome (AC-10)', async () => {
@@ -141,7 +152,7 @@ describe("POST /api/pay/order", () => {
 
   it("refuses an order whose transaction the settlement key would not sign, before mom spends", async () => {
     const stray = world.transaction([world.pay({ amount: "9.8765433" })]).toXDR();
-    for (const placed of [world.order(stray), world.order(undefined, { encodedTransaction: null }), world.order(undefined, { settlementAmount: null })]) {
+    for (const placed of [world.placed(stray), world.placed(undefined, { encodedTransaction: null }), world.placed(undefined, { settlementAmount: null })]) {
       const { pay, answer, gaian } = setup();
       gaian.placeOrder.mockResolvedValue(placed);
       expect(await answer(pay.order({ quoteId: "quo_1" }))).toEqual(failure(502, "UPSTREAM"));
@@ -192,7 +203,7 @@ describe("GET /api/rate", () => {
 });
 
 describe("configuration", () => {
-  const SEND = { orderId: ORDER_ID, spendTxHash: "5e".repeat(32) };
+  const SEND = { orderId: ORDER_ID, spendTxHash: "5e".repeat(32), paymentXdr: sealed(world, world.transaction().toXDR()) };
   const routes = (pay: ReturnType<typeof createPayout>) => [pay.quote(QUOTE), pay.order({ quoteId: "quo_1" }), pay.send(SEND), pay.status(ORDER_ID)];
 
   it("answers INTERNAL on every pay route before the first deploy, and asks Gaian nothing", async () => {

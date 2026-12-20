@@ -70,11 +70,12 @@ export function createPay(chain: Chain) {
       if (!known || known.quote.expiresAtMs < Date.now()) throw new PortError("NOT_FOUND", `No live quote ${quoteId}`);
       const orderId = crypto.randomUUID();
       orders.set(orderId, { ...known, fail: simulate === "fail", review: known.quote.fiatAmount === REVIEW_FIAT, polls: 0, paymentTxHash: null, settleTxHash: null });
-      return { orderId, settlementAmount: known.quote.settlementAmount, amountStroops: known.quote.amountStroops };
+      return { orderId, settlementAmount: known.quote.settlementAmount, amountStroops: known.quote.amountStroops, paymentXdr: `xdr-${orderId}` };
     },
 
-    paySend({ orderId, spendTxHash }: PaySendRequest): PaySendResponse {
+    paySend({ orderId, spendTxHash, paymentXdr }: PaySendRequest): PaySendResponse {
       const order = orderOf(orderId);
+      if (paymentXdr !== `xdr-${orderId}`) throw new PortError("XDR_MISMATCH", "Not this order's payment XDR");
       if (spendOf(orderId)?.txHash !== spendTxHash) throw new PortError("SPEND_MISMATCH", "No such spend for this order");
       order.paymentTxHash ??= randomHex();
       return { paymentTxHash: order.paymentTxHash, verify: { status: 1 } };

@@ -140,7 +140,7 @@ export function createHandler(deps: Deps): (request: Request) => Promise<Respons
     const { pathname } = new URL(request.url);
     const orderId = payOrderId(pathname);
     // A fixed path wins over the parameter, so no order can be named "quote", "order" or "send".
-    const route = routes[pathname] ?? (orderId === undefined ? undefined : { method: "GET", run: () => pay.status(orderId) });
+    const route = routes[pathname] ?? (orderId === undefined ? undefined : { method: "GET", run: (request: Request) => pay.status(orderId, Object.fromEntries(new URL(request.url).searchParams)) });
     if (!route) return errorResponse(404, "NOT_FOUND", `No route for ${pathname}`);
     if (request.method !== route.method) {
       return errorResponse(405, "METHOD_NOT_ALLOWED", `${pathname} accepts ${route.method} only`);

@@ -65,18 +65,19 @@ export function makeWorld() {
     return builder.build();
   };
 
-  /** The Gaian order that comes with a transaction. */
-  const order = (encodedTransaction: string = transaction().toXDR(), change: Partial<Order> = {}): Order => ({
+  /** The Gaian order as `GET /api/v2/orders/{id}` answers it: no XDR, memo or token. */
+  const order = (change: Partial<Order> = {}): Order => ({
     orderId: ORDER_ID,
     status: 1,
     statusLabel: "awaiting_deposit",
     depositAddress: deposit,
-    encodedTransaction,
-    memo: MEMO,
-    tokenAddress: `USDC:${issuer.publicKey()}`,
     settlementAmount: AMOUNT,
     ...change,
   });
+
+  /** The order as placeOrder answers it, with its transaction. */
+  const placed = (encodedTransaction: string = transaction().toXDR(), change: Partial<Order> = {}): Order =>
+    order({ encodedTransaction, memo: MEMO, tokenAddress: `USDC:${issuer.publicKey()}`, ...change });
 
   /** The spend transaction as the chain port reports it: three shares, three transfers into settlement. */
   const spendEvents = (): TransactionEvents => {
@@ -95,14 +96,18 @@ export function makeWorld() {
     };
   };
 
-  return { settlement, issuer, deposit, payers, usdc, terms, pay, transaction, order, spendEvents };
+  return { settlement, issuer, deposit, payers, usdc, terms, pay, transaction, order, placed, spendEvents };
 }
 
 export type World = ReturnType<typeof makeWorld>;
 
+/** `paymentXdr` as /api/pay/order gives it: the transaction's XDR sealed to the order by the settlement key. */
+export const sealed = (world: World, xdr: string, orderId: string = ORDER_ID): string =>
+  createSettlementSigner(world.settlement.secret()).seal(orderId, xdr);
+
 /** Deps for `createPayout` in which the whole flow succeeds; a test replaces what it needs. */
 export function makeDeps(world: World) {
-  const placed = world.order();
+  const placed = world.placed();
   const gaian = {
     parseQr: vi.fn<GaianPort["parseQr"]>(async () => ({ isValid: true, country: "PH", beneficiaryName: "Botica Santos" })),
     quote: vi.fn<GaianPort["quote"]>(async () => ({
@@ -116,7 +121,7 @@ export function makeDeps(world: World) {
       expiresAt: NOW_MS + 120_000,
     })),
     placeOrder: vi.fn<GaianPort["placeOrder"]>(async () => placed),
-    order: vi.fn<GaianPort["order"]>(async () => placed),
+    order: vi.fn<GaianPort["order"]>(async () => world.order()),
     verifyOrder: vi.fn<GaianPort["verifyOrder"]>(async () => ({ status: 1 })),
     rate: vi.fn<GaianPort["rate"]>(async () => [{ country: "PH", currency: "PHP", rate: "58.12" }]),
   };
