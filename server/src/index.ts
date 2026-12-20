@@ -1,7 +1,7 @@
 // The server's only entry: handle(Request) → Response. The Vercel function and the dev
 // runner both call it. Routes so far: GET /api/health, POST /api/rpc, POST /api/send,
 // GET /api/feed, POST /api/watch/tick, GET /api/rate, POST /api/pay/quote, /api/pay/order,
-// /api/pay/send, GET /api/pay/:orderId.
+// /api/pay/send, GET /api/pay/:orderId, POST /api/demo/family.
 import { createHash, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { rpc as stellarRpc } from "@stellar/stellar-sdk";
@@ -9,7 +9,8 @@ import { z } from "zod";
 // Relative path, not the package name: the Vercel Node builder compiles each .ts file to
 // .js in place, so a package whose "exports" points at a .ts file does not load there.
 import { feedQuerySchema, type ErrorCode, type Health } from "../../packages/api/src/index.ts";
-import { createLineChain, createQuakeChain, usdcBalance, watcherKey } from "./chain/index.ts";
+import { createDemoChain, createLineChain, createQuakeChain, demoPayerKeys, usdcBalance, watcherKey } from "./chain/index.ts";
+import { createDemo, type DemoChain } from "./demo/index.ts";
 import { createFeed } from "./feed/index.ts";
 import { createGaian } from "./gaian/index.ts";
 import { chainNotDeployed, createPaymentRpc, createPayout, createSettlementSigner, type PayoutDeps } from "./payout/index.ts";
@@ -30,6 +31,7 @@ export type Deps = WatchDeps & {
   settlementUsdc?: (() => Promise<string>) | null;
   relay: RelayDeps;
   payout: PayoutDeps;
+  demoChain?: DemoChain | null;
 };
 
 const DEPLOYMENTS_FILE = new URL("../../deployments/testnet.json", import.meta.url);
@@ -116,6 +118,7 @@ function payOrderId(pathname: string): string | undefined {
 export function createHandler(deps: Deps): (request: Request) => Promise<Response> {
   const feed = createFeed(deps);
   const pay = createPayout(deps.payout);
+  const demo = createDemo({ chain: deps.demoChain ?? null, now: deps.now });
   // A body that is not JSON reaches the route's schema as undefined and is answered 400 there.
   const json = (request: Request): Promise<unknown> => request.json().catch(() => undefined);
   const routes: Record<string, Route> = {
@@ -135,6 +138,7 @@ export function createHandler(deps: Deps): (request: Request) => Promise<Respons
     "/api/pay/quote": { method: "POST", run: async (request) => pay.quote(await json(request)) },
     "/api/pay/order": { method: "POST", run: async (request) => pay.order(await json(request)) },
     "/api/pay/send": { method: "POST", run: async (request) => pay.send(await json(request)) },
+    "/api/demo/family": { method: "POST", run: async (request) => demo(await json(request)) },
   };
   return async (request) => {
     const { pathname } = new URL(request.url);
@@ -177,6 +181,7 @@ const server = new stellarRpc.Server(rpcUrl, { timeout: 8_000 });
 const { line, quakeRegistry, usdcSac, settlement, watchers } = await readDeployment();
 const usgs = watcherKey(process.env.WATCHER_USGS_SECRET, watchers.usgs);
 const emsc = watcherKey(process.env.WATCHER_EMSC_SECRET, watchers.emsc);
+const demoPayers = demoPayerKeys(process.env.DEMO_PAYER_SECRETS);
 // The settlement seed is read here, once, and lives only inside the signer.
 const settlementKey = createSettlementSigner(process.env.SETTLEMENT_SECRET);
 
@@ -199,6 +204,7 @@ export const handle: (request: Request) => Promise<Response> = createHandler({
   fetch,
   now: Date.now,
   quakeChain: quakeRegistry ? createQuakeChain({ server, rpcUrl, registry: quakeRegistry, watchers: { usgs, emsc } }) : null,
+  demoChain: line && demoPayers ? createDemoChain({ server, rpcUrl, line, payers: demoPayers }) : null,
   settlementUsdc: usdcSac && settlement ? () => usdcBalance(server, rpcUrl, usdcSac, settlement) : null,
   payout: {
     gaian: gaianKey && gaianSecret ? createGaian({ apiKey: gaianKey, apiSecret: gaianSecret }) : null,

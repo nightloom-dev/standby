@@ -3,6 +3,7 @@
 import { Address, contract, Keypair, Networks, nativeToScVal, rpc, scValToNative, StrKey, xdr } from "@stellar/stellar-sdk";
 // Relative path, not the package name: see server/src/index.ts.
 import { line, quakeRegistry } from "../../../packages/chain/src/index.ts";
+import type { DemoChain } from "../demo/index.ts";
 import type { ChainPort, ChainShare, PreviewError, SettlementKey, TransactionEvents } from "../payout/index.ts";
 import type { QuakeChain, QuakeStatus } from "../watch/index.ts";
 
@@ -215,4 +216,112 @@ export async function usdcBalance(server: rpc.Server, rpcUrl: string, usdcSac: s
     parseResultXdr: (value) => scValToNative(value),
   });
   return String(tx.result);
+}
+
+const DAY_S = 86_400;
+/** Cap per judge demo line (15 USDC ≈ ₱950): enough for several test payments without draining the shared pool. */
+const DEMO_LIMIT = 15n * 10_000_000n;
+/** Shared USDC allowance refreshed on join (matches scripts/seed). */
+const DEMO_ALLOWANCE = 30n * 10_000_000n;
+/** ~29 days of 5 s ledgers, inside the SAC's max entry TTL. */
+const DEMO_ALLOWANCE_LEDGERS = 500_000;
+const DEMO_FAMILY = [
+  { weight_bps: 5000, cap: { currency: "EUR", amount: 100n * 10_000_000n } },
+  { weight_bps: 3000, cap: { currency: "CAD", amount: 150n * 10_000_000n } },
+  { weight_bps: 2000, cap: { currency: "GBP", amount: 80n * 10_000_000n } },
+] as const;
+
+/** Parses DEMO_PAYER_SECRETS (three comma-separated seeds); null when unset or invalid. Never logs seeds. */
+export function demoPayerKeys(raw: string | undefined): [Keypair, Keypair, Keypair] | null {
+  if (!raw) return null;
+  const parts = raw.split(",").map((part) => part.trim()).filter(Boolean);
+  if (parts.length !== 3) return null;
+  try {
+    const keys = parts.map((seed) => Keypair.fromSecret(seed));
+    return [keys[0]!, keys[1]!, keys[2]!];
+  } catch {
+    return null;
+  }
+}
+
+export type DemoChainConfig = {
+  server: rpc.Server;
+  rpcUrl: string;
+  line: string;
+  payers: [Keypair, Keypair, Keypair];
+};
+
+/** Re-simulates and retries once on a transient ledger/sequence failure (e.g. concurrent clicks or TTL window). */
+async function sendWithRetry<T>(build: () => Promise<contract.AssembledTransaction<T>>): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const tx = await build();
+    const refused = contractError(tx, line.Errors);
+    if (refused) throw new Error(`line refused the call: ${refused}`);
+    try {
+      const sent = await tx.signAndSend();
+      if (sent.getTransactionResponse?.status !== "SUCCESS") {
+        throw new Error(`Transaction ${sent.sendTransactionResponse?.hash ?? "(not sent)"} did not succeed`);
+      }
+      return sent.result;
+    } catch (cause) {
+      lastError = cause;
+    }
+  }
+  throw lastError;
+}
+
+export function createDemoChain({ server, rpcUrl, line: contractId, payers }: DemoChainConfig): DemoChain {
+  const options = { contractId, rpcUrl, server, networkPassphrase: NETWORK };
+  const reader = new line.Client(options);
+  const writer = (key: Keypair) =>
+    new line.Client({ ...options, publicKey: key.publicKey(), ...contract.basicNodeSigner(key, NETWORK) });
+
+  return {
+    async linesOf(recipient) {
+      return (await allEvents(server, contractId, "line_created"))
+        .filter((event) => scValToNative(event.value).recipient === recipient)
+        .map((event) => Number(scValToNative(event.topic[1]!)));
+    },
+
+    async payerCount(lineId) {
+      const tx = await reader.line({ line_id: lineId });
+      const error = contractError(tx, line.Errors);
+      if (error) throw new Error(`line.line answered ${error}`);
+      return unwrap(tx).payers.length;
+    },
+
+    async createReplayLine(recipient, nowMs) {
+      const owner = payers[0];
+      const rule: line.Rule = {
+        min_mag_x10: 45,
+        radius_km: 100,
+        open_secs: BigInt(2 * DAY_S),
+        since_ms: BigInt(nowMs - 7 * DAY_S * 1000),
+        max_age_secs: BigInt(7 * DAY_S),
+      };
+      return sendWithRetry(() =>
+        writer(owner).create_line({ owner: owner.publicKey(), recipient, rule, limit: DEMO_LIMIT }),
+      );
+    },
+
+    async joinDemoPayers(lineId) {
+      const { sequence } = await server.getLatestLedger();
+      const liveUntil = sequence + DEMO_ALLOWANCE_LEDGERS;
+      for (const [index, payer] of payers.entries()) {
+        const terms = DEMO_FAMILY[index]!;
+        const result = await sendWithRetry(() =>
+          writer(payer).join({
+            line_id: lineId,
+            payer: payer.publicKey(),
+            weight_bps: terms.weight_bps,
+            cap: terms.cap,
+            allowance: DEMO_ALLOWANCE,
+            live_until_ledger: liveUntil,
+          }),
+        );
+        if (result.isErr()) throw new Error(`line.join refused: ${result.unwrapErr().message}`);
+      }
+    },
+  };
 }

@@ -1,7 +1,7 @@
 import { Address, hash, Keypair, nativeToScVal, type rpc, xdr } from "@stellar/stellar-sdk";
 import { describe, expect, it } from "vitest";
 import { createSettlementSigner } from "../payout/index.ts";
-import { createLineChain, createQuakeChain, decodeEvents, watcherKey } from "./index.ts";
+import { createLineChain, createQuakeChain, decodeEvents, demoPayerKeys, watcherKey } from "./index.ts";
 
 const LINE = "CBW4YZYJWARFL6KBDGCL64KIEMIIRVXXLE5HWVXF5OGNIHLCRE5M4CQL";
 const USDC = "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA";
@@ -115,4 +115,13 @@ it("takes a watcher secret only for that watcher's account", () => {
   expect(watcherKey(keypair.secret(), payer)).toBeNull();
   expect(watcherKey("garbage", payer)).toBeNull();
   expect(watcherKey(undefined, null)).toBeNull();
+});
+
+it("parses DEMO_PAYER_SECRETS only when given three valid seeds", () => {
+  const keys = [Keypair.random(), Keypair.random(), Keypair.random()];
+  const parsed = demoPayerKeys(keys.map((key) => key.secret()).join(" , "));
+  expect(parsed?.map((key) => key.publicKey())).toEqual(keys.map((key) => key.publicKey()));
+  expect(demoPayerKeys(undefined)).toBeNull();
+  expect(demoPayerKeys(keys.slice(0, 2).map((key) => key.secret()).join(","))).toBeNull();
+  expect(demoPayerKeys(`${keys[0]!.secret()},bad,${keys[2]!.secret()}`)).toBeNull();
 });

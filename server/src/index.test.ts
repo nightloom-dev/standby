@@ -1,6 +1,6 @@
 import { Address, StrKey, hash, xdr } from "@stellar/stellar-sdk";
 import { describe, expect, it, vi } from "vitest";
-import { feedResponseSchema, healthSchema, tickResponseSchema } from "../../packages/api/src/index.ts";
+import { demoFamilyResponseSchema, feedResponseSchema, healthSchema, tickResponseSchema } from "../../packages/api/src/index.ts";
 import { allowedOriginFrom, createHandler, type Deps } from "./index.ts";
 import { chainNotDeployed, createPaymentRpc, createSettlementSigner } from "./payout/index.ts";
 
@@ -241,6 +241,28 @@ describe("router", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it("POST /api/demo/family checks Origin and seeds a replay line through demoChain", async () => {
+    const demoChain = {
+      linesOf: vi.fn(async () => []),
+      payerCount: vi.fn(async () => 0),
+      createReplayLine: vi.fn(async () => 4),
+      joinDemoPayers: vi.fn(async () => undefined),
+    };
+    const { call } = setup({ demoChain });
+    const body = JSON.stringify({ recipient: LINE });
+
+    const forbidden = await call("/api/demo/family", { method: "POST", body });
+    expect(forbidden.status).toBe(403);
+    expect(await forbidden.json()).toMatchObject({ error: { code: "FORBIDDEN_ORIGIN" } });
+    expect(demoChain.linesOf).not.toHaveBeenCalled();
+
+    const ok = await call("/api/demo/family", { ...sameOrigin, body });
+    expect(ok.status).toBe(200);
+    expect(demoFamilyResponseSchema.parse(await ok.json())).toEqual({ lineId: 4, reused: false });
+    expect(demoChain.createReplayLine).toHaveBeenCalledWith(LINE, NOW);
+    expect(demoChain.joinDemoPayers).toHaveBeenCalledWith(4);
+  });
+
   it("answers 405 for the wrong method and 404 for unknown paths", async () => {
     const { rpc, call } = setup();
     expect((await call("/api/health", { method: "POST" })).status).toBe(405);
@@ -248,6 +270,7 @@ describe("router", () => {
     expect((await call("/api/send")).status).toBe(405);
     expect((await call("/api/watch/tick")).status).toBe(405);
     expect((await call("/api/feed", sameOrigin)).status).toBe(405);
+    expect((await call("/api/demo/family")).status).toBe(405);
     for (const path of ["/api", "/api/health/", "/api/send/", "/health"]) {
       const response = await call(path);
       expect(response.status).toBe(404);

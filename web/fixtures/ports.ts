@@ -3,7 +3,7 @@
 // through the preview shows its effect on every screen. Only the preview entry and tests import this.
 import { type Home, PortError, type Ports } from "../src/ports.ts";
 import { createChain, lineState, submit } from "./chain.ts";
-import { LINE_CONTRACT, MOM_WALLET, names, prices, REGISTRY_CONTRACT, registryQuake } from "./family.ts";
+import { LINE_CONTRACT, MOM_WALLET, names, payers as fixturePayers, prices, REGISTRY_CONTRACT, registryQuake } from "./family.ts";
 import { createPay, PHP_PER_USDC } from "./pay.ts";
 import { fixtureQuakes, NOW } from "./quakes.ts";
 import { fixtureZone, zoneInputs } from "./zone.ts";
@@ -72,6 +72,34 @@ export function createFixturePorts({ hold = false }: { hold?: boolean } = {}): P
     payOrder: (request) => reply(() => pay.payOrder(request)),
     paySend: (request) => reply(() => pay.paySend(request), 600),
     payStatus: (orderId) => reply(() => pay.payStatus(orderId)),
+    demoFamily: (recipient) =>
+      reply(() => {
+        const existing = chain.lines.filter((state) => state.line.recipient === recipient).at(-1);
+        if (existing && existing.payers.length > 0) return { lineId: existing.line.lineId, reused: true };
+        const nowMs = Date.now();
+        const lineId =
+          existing?.line.lineId ??
+          submit(
+            chain,
+            fixturePayers[0]!.payer,
+            {
+              fn: "create_line",
+              recipient,
+              rule: { minMagX10: 45, radiusKm: 100, openSecs: 172_800, sinceMs: nowMs - 7 * DAY_MS, maxAgeSecs: 604_800 },
+              limit: "150000000",
+            },
+            nowMs,
+          ).id!;
+        for (const payer of fixturePayers) {
+          submit(
+            chain,
+            payer.payer,
+            { fn: "join", lineId, weightBps: payer.weightBps, cap: payer.cap, allowance: "300000000", liveUntilLedger: 500_000 },
+            nowMs,
+          );
+        }
+        return { lineId, reused: false };
+      }, SIGN_MS),
 
     line: (lineId) => reply(() => structuredClone(lineState(chain, lineId).line)),
     payers: (lineId) => reply(() => structuredClone(lineState(chain, lineId).payers)),

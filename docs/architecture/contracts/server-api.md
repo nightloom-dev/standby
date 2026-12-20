@@ -59,9 +59,9 @@ Contract error names keep their PascalCase (`NotFound`); the server's own codes 
 | POST | `/api/pay/order` | Origin | `PayOrderRequest` | `PayOrderResponse` | `NOT_FOUND`, `CONFLICT`, `USER_NOT_ELIGIBLE`, `UPSTREAM` |
 | POST | `/api/pay/send` | Origin | `PaySendRequest` | `PaySendResponse` | `NOT_FOUND`, `SPEND_MISMATCH`, `XDR_MISMATCH`, `CONFLICT`, `UPSTREAM` |
 | GET | `/api/pay/:orderId?xdr=…` | — | `xdr`, optional: the order's `paymentXdr`, URL-encoded | `PayStatusResponse` | `BAD_REQUEST`, `NOT_FOUND`, `UPSTREAM` |
-| POST | `/api/demo/family` | Origin | reserved | reserved | `NOT_FOUND` |
+| POST | `/api/demo/family` | Origin | `DemoFamilyRequest` | `DemoFamilyResponse` | `BAD_REQUEST`, `UPSTREAM` |
 
-`BAD_REQUEST`, `FORBIDDEN_ORIGIN` and `INTERNAL` can come from any route. `/api/demo/family` is the stretch that TASKS.md drops from the start: the route answers 404 `NOT_FOUND` and has no schema.
+`BAD_REQUEST`, `FORBIDDEN_ORIGIN` and `INTERNAL` can come from any route. `/api/demo/family` seeds a 7-day replay line with three demo payers (`DEMO_PAYER_SECRETS`) for a judge's passkey wallet (ADR-0007); without the deployment or three valid seeds it answers `500 INTERNAL`.
 
 ```ts
 type ApiError = { error: { code: string; message: string } };
@@ -115,6 +115,9 @@ type PayStatusResponse = {
   outcome: "pending" | "paid" | "refunded" | "review";
   spendId: number | null; paymentTxHash: string | null; settleTxHash: string | null;
 };
+
+type DemoFamilyRequest = { recipient: string }; // C… passkey smart-account address
+type DemoFamilyResponse = { lineId: number; reused: boolean };
 ```
 
 Field notes:
@@ -130,6 +133,7 @@ Field notes:
 - **`PayOrderResponse.paymentXdr`** is `${xdr}.${mac}`: Gaian's `encodedTransaction` (base64 XDR, as `placeOrder` sent it; Gaian's `GET` order does not repeat it) and the server's HMAC, opaque to the web. `mac` = base64url(HMAC-SHA256(key, `orderId` + "." + `xdr`)), key = SHA-256("standby/payment-xdr/v1" + `SETTLEMENT_SECRET`): a caller cannot bring an XDR of its own choosing. The web sends it back with `/api/pay/send` and the status poll, and the server checks it again each time (§7). `amountStroops` is the XDR's amount, what the spend must draw.
 - **`PaySendResponse.verify.status`** is Gaian's `verify` status; `1` means accepted (AC-08).
 - **`PayStatusResponse`**: `status` and `statusLabel` are Gaian's order status (`10`, `completed`). `outcome` mirrors the spend on-chain: `Pending` → `pending`, `Paid` → `paid`, `Refunded` → `refunded`; it is `pending` and `spendId` is `null` while no spend exists for the order. `review`: the spend is `Pending`, Gaian closed the order as cancelled or expired, and our payment is in a ledger, or the poll carries no `xdr` that passes the checks; the server does not refund it and the web shows "needs review". A `refunded` outcome with `paymentTxHash` set is a refund Standby advanced: Gaian failed the payout (`20`, `failed`) after our payment landed and kept the USDC (DAY1.md, check 1c), so `line.settle(spend_id, false)` paid each share back from the settlement account. `paymentTxHash` is the settlement account's payment to Gaian. `settleTxHash` is the `line.settle` transaction.
+- **`DemoFamilyResponse`**: `lineId` of a 7-day replay line for `recipient` (limit 15 USDC) joined by the three demo payers (EUR / CAD / GBP, weights 50/30/20%). `reused` is `true` when `recipient` already has a line with payers, so repeats do not create extra lines.
 
 ## 5. `/api/rpc`: method allow-list
 
@@ -213,7 +217,7 @@ Chain calls that have no route: the web reads and simulates through `/api/rpc` (
 12. The server is stateless. It finds a spend by reading the `Order(order_ref)` entry of the `line` contract (ADR-0006).
 13. Terminal Gaian states: completed → paid once our payment landed; failed, cancelled, expired → refund once our payment cannot land; failed after our payment landed → refund advanced from the settlement account (DAY1.md, check 1c); cancelled or expired after it landed, or no `xdr` that passes → `review`. Only the number `10` is verified, so code and label must agree (step 6).
 14. The web polls every 2 s.
-15. `/api/demo/family` is reserved and answers 404.
+15. `/api/demo/family` seeds a 7-day replay line (limit 15 USDC) with three demo payers for a judge's passkey wallet, idempotent per recipient (ADR-0007).
 16. zod schema names: type name in camelCase plus `Schema`.
 
 ## Open questions
@@ -226,4 +230,4 @@ Chain calls that have no route: the web reads and simulates through `/api/rpc` (
 6. Closed (read in the sources of `smart-account-kit` 0.11.1 and the Channels client 0.21.1; a live run with a key is still due, Day-1 check 6): the kit posts only `{ func, auth }` to `relayerUrl`, never calls RPC `sendTransaction` itself when a relayer is set, and expects HTTP 2xx with `{ success: true, data: { transactionId, hash, status } }` where `hash` is 64 hex characters. §6 step 4 has the exact text.
 7. Which Gaian call takes `x-sandbox-outcome` is not verified. If it is `verify`, `simulate` must move from `/api/pay/order` to `/api/pay/send`.
 8. `line.settle` runs only when someone calls `GET /api/pay/:orderId`. If mom closes the page, the spend stays `Pending` and the USDC stays in the settlement account. Should the tick also sweep pending spends?
-9. TASKS.md drops the stretch from the start; ARCHITECTURE still lists `/api/demo/family` and `DEMO_PAYER_SECRETS`. They are kept here as reserved names.
+9. Closed (ADR-0007): `/api/demo/family` and `DEMO_PAYER_SECRETS` are active for judge self-testing on testnet.

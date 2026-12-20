@@ -145,6 +145,8 @@ const cases: [name: string, schema: ZodType, valid: unknown, invalid: unknown][]
     { paymentTxHash: txHash, verify: {} },
   ],
   ["payStatusResponseSchema", api.payStatusResponseSchema, status, { ...status, outcome: "Paid" }],
+  ["demoFamilyRequestSchema", api.demoFamilyRequestSchema, { recipient: address("C", "A") }, { recipient: address("G", "A") }],
+  ["demoFamilyResponseSchema", api.demoFamilyResponseSchema, { lineId: 4, reused: false }, { lineId: 0, reused: false }],
 ];
 
 describe("schemas of server-api.md", () => {
