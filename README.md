@@ -1,12 +1,73 @@
 # Standby
 
-Siblings abroad keep a standing permission, not a transfer. If a real earthquake hits near their mother's home, she can spend up to an agreed amount at once, drawn from all of their wallets in one Stellar transaction, at a local merchant QR. If nothing happens, the money never leaves their wallets.
+A standing emergency line for families split across countries. Siblings abroad keep a permission, not a transfer: if a real earthquake hits near their mother's home, she can spend up to an agreed amount at once, drawn from all of their wallets in one Stellar transaction, at a local merchant QR. If nothing happens, the money never leaves their wallets.
 
-Refunds: if Gaian closes an order before our payment reaches it, each payer gets their held share back. If the payout fails after Gaian received our payment, Gaian keeps that USDC, so Standby advances the refund from its settlement account.
+**Live demo (Stellar testnet):** https://standby-nu.vercel.app
+**Video:** VIDEO_LINK
 
-Status: in development, Stellar testnet only.
+## What does it do?
+
+1. **Mom** creates a passkey wallet in one tap and marks her home. The coordinates stay on her phone.
+2. **The siblings** (the demo family: Ana in Madrid, Luis in Toronto, Marta in London) each join the line with a passkey and a cap in their own currency. The contract converts EUR, CAD and GBP caps to USDC with the Reflector oracle.
+3. **Two watchers** read the USGS and EMSC earthquake feeds. When both report the same M4.5+ event, each attests it to the `quake-registry` contract; at two matching attestations the registry confirms the quake.
+4. **Mom's phone** checks that her home is inside the event's radius and sends `unlock`. The line opens for a fixed window.
+5. **Mom pays** a pharmacy QR Ph. Standby gets a Gaian quote in PHP, she confirms with her passkey, and one `spend` pulls each sibling's fair share straight from their wallet, in one transaction.
+6. **If the payout fails**, one `settle` returns each sibling's share.
+
+## How does it use Stellar?
+
+- **SAC `approve` / `transfer_from`.** A payer's `join` on the `line` contract approves the line for a capped USDC allowance on the USDC SAC (`CBIELTK6…DAMA`). One `spend` then moves each payer's share with `transfer_from` to the settlement account, all in one transaction (Day-1 check 4: [three transfers in one tx](https://stellar.expert/explorer/testnet/tx/982fc3a02b4e5d5a402be3bf1d0083b319dd762fde3c6724ce927e80722f3b33)).
+- **Soroban contracts.**
+  - `line`: [`CBW4YZYJ…4CQL`](https://stellar.expert/explorer/testnet/contract/CBW4YZYJWARFL6KBDGCL64KIEMIIRVXXLE5HWVXF5OGNIHLCRE5M4CQL), the shared spending line with caps, fair split and refunds.
+  - `quake-registry`: [`CBEB7RCJ…LI35`](https://stellar.expert/explorer/testnet/contract/CBEB7RCJ636AURMIDVFPJ5SIZ73FURXAYCQNFJ3Q3LJ443X6GKTTLI35), earthquakes attested by the USGS and EMSC watchers (threshold 2).
+- **Unlock without a proof, for now.** On testnet `unlock` opens a line when the registry quorum (usgs + emsc) confirms the quake and ignores the proof argument; the Groth16 zone proof is later work and nothing here depends on it.
+- **Reflector FX.** `join` and `preview` call `lastprice` on the Reflector testnet oracle ([`CCSSOHTB…NV4W`](https://stellar.expert/explorer/testnet/contract/CCSSOHTBL3LEWUCBBEB5NJFC2OKFRC74OWEIJIZLRJBGAAU4VMU5NV4W)) from inside the contract to turn EUR, CAD and GBP caps into USDC (Day-1 check 5).
+- **Passkey smart accounts.** Wallets are OpenZeppelin `stellar-accounts` smart accounts signed by a passkey, through the WebAuthn verifier `CC7EKIHQ…OM3F` (Day-1 check 6a).
+- **Channels fee sponsorship.** The server relays signed calls through Channels, so users hold no XLM.
+- **Gaian on testnet USDC.** A spend pays the settlement account, which pays a Gaian sandbox order in testnet USDC (Day-1 check 1a).
+
+## Run it locally
+
+Node 22+, npm, and (for the contracts) Rust with Stellar CLI 30.0.1.
+
+```bash
+npm ci
+cp .env.example .env              # fill in: what each variable is, docs/architecture/contracts/config.md
+npm run dev -w server             # API on 127.0.0.1:8787
+npm run dev -w web                # web on Vite, proxies /api to the server
+scripts/verify                    # typecheck, tests, dependency rules, contracts
+```
+
+Contract ids come from `deployments/testnet.json`; nothing else is needed to talk to testnet.
+
+## Trustless Work questions
+
+- **Who is the customer?** Families with members working abroad who send money home to a place hit by earthquakes. The demo corridor is the Philippines (QR Ph payouts in PHP through Gaian).
+- **Proof of pain.** PAIN_FACTS
+- **A working transaction end to end.** TX_LINKS
+- **Revenue hypothesis.** Free for families. 0.5% of each payout. Later: NGOs pre-arrange disaster cash for many recipients on the same contract.
+- **First user.** None yet. The first families we plan to ask are our own contacts with relatives in the Philippines.
+
+## Honest notes
+
+- The settlement account holds USDC for seconds: `spend` pays it, and it pays Gaian's order in the same flow.
+- We run both watchers in the demo. EMSC sometimes republishes a USGS event (field `auth: "NEIC"`), so the two feeds are not always independent.
+- `unlock` does not check a zero-knowledge proof today: the registry quorum and the line's rule open it. The zone proof is in the Roadmap.
+- A **REPLAY** label on screen marks a real past event replayed on testnet, not a live one.
+- Refunds after a failed payout come from the settlement account's float: Gaian keeps the USDC after a failed payout (Day-1 check 1c).
+
+## Roadmap
+
+- Zone proof: a Groth16 proof (BN254 host functions) that mom's home is within the radius, so `unlock` checks it on-chain without the coordinates.
+- Watchers run by independent parties, more feeds than two.
+- More corridors from Gaian's markets, and other disaster types.
+- NGO mode: one pool, many recipients, the same contract.
+
+## For contributors
 
 - What it must do: [docs/spec/SPEC.md](docs/spec/SPEC.md)
 - Where every file lives: [docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md)
 - Who builds what: [docs/TASKS.md](docs/TASKS.md)
 - Agents (Longhaul): start with `scripts/hydrate lead`, rules in [AGENTS.md](AGENTS.md); the Done gate is `scripts/verify`
+
+MIT licence, see [LICENSE](LICENSE).
