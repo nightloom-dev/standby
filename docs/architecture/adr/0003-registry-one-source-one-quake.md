@@ -1,6 +1,6 @@
 # ADR-0003: quake-registry: one non-USGS feed event backs one quake only
 
-- Status: proposed
+- Status: accepted (unwinned approve in standby-wisp-601, 2026-12-19 20:07Z)
 - Date: 2026-12-19
 - Machine/author: naezo
 - Task: standby-a74 (from review tail standby-3co.11 of N3)
