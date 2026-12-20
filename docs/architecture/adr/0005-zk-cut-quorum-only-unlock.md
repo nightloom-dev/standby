@@ -1,6 +1,6 @@
 # ADR-0005: ZK cut applied: unlock checks the watcher quorum and the rule, no zone
 
-- Статус: proposed
+- Статус: accepted (unwinned approve in standby-wisp-xei, 2026-12-20 08:01Z)
 - Дата: 2026-12-20
 - Машина/автор: naezo
 - Задача: standby-3co.21 (арх-аудит M1)
