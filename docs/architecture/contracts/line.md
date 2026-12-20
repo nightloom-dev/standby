@@ -78,7 +78,7 @@ fn ledger(env: Env, line_id: u32) -> Result<Vec<LedgerEntry>, Error>;
 | `zone_inputs` | nobody | `Line`, registry `get` | — | `NotFound`, `NoHome`, `NotConfirmed` | — |
 | `unlock` | nobody: the proof is the authorization | `Line`, `Vk`, registry `get` | `Line` (`open_until`) | `NotFound`, `NoHome`, `NotConfirmed`, `BelowMagnitude`, `BeforeSince`, `TooOld`, `BadProof` | `unlocked` |
 | `preview` | nobody | `Line`, Reflector, SAC `balance` and `allowance` | — | `NotFound`, `LineClosed`, `OverLimit`, `UnknownCurrency`, `StaleRate`, `InsufficientLine` | — |
-| `spend` | the line's `recipient` | same as `preview` | `Line` (`used`, `drawn`, `delta`), `Spend(id)`, `NextSpend`; SAC balances and allowances | same as `preview` | `spent` |
+| `spend` | the line's `recipient` | same as `preview` | `Line` (`used`, `drawn`, `delta`), `Spend(id)`, `NextSpend`, `Order(order_ref)`; SAC balances and allowances | same as `preview` | `spent` |
 | `settle` | `settlement` | `Spend`, `Line` | `Spend` (status); on refund also `Line` and SAC balances | `NotFound`, `AlreadySettled` | `settled` |
 | `line`, `ledger` | nobody | `Line` | — | `NotFound` | — |
 | `spend_of` | nobody | `Spend` | — | `NotFound` | — |
@@ -114,7 +114,7 @@ Rules per function:
 - **Views** return the stored state. `line(id).open_until > now` is the AC-05 check.
 - If SPEC §9 cut 1 fires, nothing in this file changes; see zone-proof.md §7.
 
-Traps (host error, no contract error code): missing authorization; `amount ≤ 0`; `limit ≤ 0`; `cap.amount ≤ 0`; `allowance < 0`; `weight_bps` outside `1..=10_000`; proof bytes that are not curve points; a failing SAC call (for example `live_until_ledger` in the past). The web validates these before it asks for a signature.
+Traps (host error, no contract error code): missing authorization; `amount ≤ 0`; `limit ≤ 0`; `cap.amount ≤ 0`; `allowance < 0`; `weight_bps` outside `1..=10_000`; proof bytes that are not curve points; a failing SAC call (for example `live_until_ledger` in the past); a 9th distinct payer in `join` (at most 8); a `spend` whose `order_ref` was already spent (ADR-0004). The web validates these before it asks for a signature.
 
 ## 4. Cap conversion
 
@@ -203,6 +203,7 @@ The filter `[*, line_id]` returns a line's whole history. The filter `[spent, *]
 | `NextLine`, `NextSpend` | instance | `u32`, the next id to issue; both start at 1 |
 | `Line(u32)` | persistent | Everything in `LineView`, plus `drawn` and `delta` per payer |
 | `Spend(u32)` | persistent | `SpendView` |
+| `Order(String)` | persistent | the `spend_id` of the first spend with this `order_ref` (ADR-0004) |
 
 Every write extends the entry it touched and the instance to at least 30 days.
 
@@ -230,7 +231,7 @@ Contracts called:
 14. Every event has two topics (name, `line_id`) and a data map. `settled` also carries `spend_id`. `joined` carries the `join` arguments.
 15. Line and spend ids start at 1; spend ids are global. `SpendStatus` values are 0, 1, 2.
 16. Invalid arguments trap; there are no error codes beyond the 13.
-17. `order_ref` is the Gaian order id. The contract does not check that it is unique.
+17. `order_ref` is the Gaian order id. A second `spend` with the same `order_ref` traps, so one order is paid once (ADR-0004).
 18. Storage keys and the 30-day extension of §8.
 
 ## Open questions

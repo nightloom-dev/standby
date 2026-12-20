@@ -60,6 +60,7 @@ Read only by `server/` (and by `e2e/` and `scripts/` where noted). Never by the 
 | `CHANNELS_API_KEY` | yes | OpenZeppelin Channels testnet key. `/api/send` uses it to forward allow-listed transactions. | Owner, on the Channels testnet key page |
 | `TICK_TOKEN` | yes | Random string. `POST /api/watch/tick` accepts only `Authorization: Bearer` with this value. | Owner; also stored as a GitHub Actions secret for `watch.yml` |
 | `ALLOWED_ORIGIN` | no | The one origin whose `POST` requests the server accepts. Unset on Vercel, it is `https://` + the system variable `VERCEL_PROJECT_PRODUCTION_URL` (the production domain); the dev runner sets the Vite origin. | `unwinned` sets it |
+| `DEPLOY_SECRET` | yes | `scripts/` only, never the server: secret seed of the deployer, the `admin` of both contracts. `scripts/deploy-contracts` signs with it. | `naezo` (N7), only on his machine; not in Vercel (ADR-0004) |
 | `DEMO_PAYER_SECRETS` | yes | Stretch only: secret seeds of the demo payers for `/api/demo/family`, comma-separated. Not set while the stretch is dropped. | `naezo` (N7); through the owner |
 
 Rules:
