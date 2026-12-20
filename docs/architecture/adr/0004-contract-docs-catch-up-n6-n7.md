@@ -1,9 +1,9 @@
-# ADR-0004: line: one spend per order_ref, at most 8 payers
+# ADR-0004: contract docs catch up with N6/N7: line order_ref once, 8 payers; DEPLOY_SECRET
 
 - Статус: proposed
 - Дата: 2026-12-20
 - Машина/автор: naezo
-- Задача: standby-3co.12 (хвост ревью N6 standby-3co.6)
+- Задача: standby-3co.12 (хвост ревью N6), standby-3co.16 (хвост ревью N7)
 
 ## Контекст
 
@@ -12,6 +12,9 @@ N6 (line, PR #27) делает две вещи, которых нет в `contra
 проверяется». `join` трапает на 9-м разном плательщике (`MAX_PAYERS = 8`, массивы фиксированного
 размера в split). Сервер unwinned платит заказ Gaian один раз на `order_ref`, поэтому документ
 должен описывать то, что делает код.
+
+N7 (`scripts/deploy-contracts`) подписывает деплой ключом `DEPLOY_SECRET` (admin контрактов),
+а `config.md` §2 требует, чтобы каждая переменная была в таблице и в `.env.example`.
 
 ## Варианты
 
@@ -29,12 +32,15 @@ N6 (line, PR #27) делает две вещи, которых нет в `contra
 - в §8 добавить ключ `Order(String)`: persistent, `spend_id` первого spend с этим `order_ref`;
 - решение 17 переписать.
 
+В `config.md` §2 и `.env.example` добавить `DEPLOY_SECRET`: secret, только `scripts/`, сервер его не
+читает, в Vercel его нет.
+
 Кода это не меняет. Новых кодов ошибок нет.
 
 ## Последствия
 
 - Инварианты: нет.
 - Зависимости: нет.
-- Затронутые модули и контракты: `contracts/line.md` (naezo); сервер unwinned (`server/`) вызывает
+- Затронутые модули и контракты: `contracts/line.md`, `contracts/config.md` §2, `.env.example` (naezo); сервер unwinned (`server/`) вызывает
   `spend` один раз на заказ Gaian. Повтор после ошибки сети нужно сначала сверить по `spend_of` или
   событию `spent`, а не отправлять вслепую. Нужен approve unwinned.
