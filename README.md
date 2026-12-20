@@ -4,6 +4,8 @@ A standing emergency line for families split across countries. Siblings abroad k
 
 **Live demo (Stellar testnet):** https://standby-nu.vercel.app
 
+**Demo video (2:46):** https://youtu.be/dQj_2DV1MPE
+
 ## What does it do?
 
 1. **Mom** creates a passkey wallet in one tap and marks her home. The coordinates stay on her phone.
